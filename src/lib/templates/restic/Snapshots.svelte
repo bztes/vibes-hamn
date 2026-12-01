@@ -19,9 +19,17 @@
 		dir,
 		enabled,
 		canRestore,
-		hooks
-	}: { name: string; dir: string; enabled: boolean; canRestore: boolean; hooks: boolean } =
-		$props();
+		hooks,
+		resticProject
+	}: {
+		name: string;
+		dir: string;
+		enabled: boolean;
+		canRestore: boolean;
+		hooks: boolean;
+		/** project that runs restic, its Restic tab removes locks */
+		resticProject: string | null;
+	} = $props();
 
 	const query = $derived(getSnapshots(name));
 	const data = $derived(await query);
@@ -131,6 +139,8 @@
 		}
 	}
 
+	const locked = $derived(!!data.error && /\block(ed)?\b/i.test(data.error));
+
 	const contents = (s: Snapshot) => {
 		const vols = snapshotVolumes(s).length;
 		const parts = s.paths.includes(dir) ? ['files'] : [];
@@ -163,6 +173,14 @@
 	{#if data.error}
 		<pre
 			class="overflow-x-auto font-mono text-xs whitespace-pre-wrap text-red-600 dark:text-red-400">{data.error}</pre>
+		{#if locked && resticProject}
+			<p class="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+				A crashed backup can leave a lock behind. Remove stale locks in the
+				<a href="/projects/{resticProject}/restic" class="text-link hover:underline"
+					>Restic tab of {resticProject}</a
+				>.
+			</p>
+		{/if}
 	{:else if data.snapshots.length === 0}
 		<EmptyState
 			icon={DatabaseBackup}

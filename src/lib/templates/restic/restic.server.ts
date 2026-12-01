@@ -55,7 +55,9 @@ import {
 	profileName,
 	projectTag,
 	parseRepository,
+	readMainProfiles,
 	readRestic,
+	updateMainProfiles,
 	repositoryProblem,
 	resolveExclude,
 	resticSection,
@@ -63,6 +65,7 @@ import {
 	CONFIG_DIR,
 	VOLUMES_DIR,
 	type ProfileSource,
+	type RepositorySettings,
 	type ResticSettings,
 	type Snapshot
 } from './restic';
@@ -271,17 +274,21 @@ function projectStates(projects: ProjectInfo[]): ProjectState[] {
 
 async function profileSources(states: ProjectState[], resticProject: string) {
 	const candidates = states.flatMap(({ project, settings, hooks }) =>
-		settings && project.name !== resticProject ? [{ project, settings, hooks }] : []
+		settings ? [{ project, settings, hooks }] : []
 	);
 	if (candidates.length === 0) return [];
 	const volumes = await volumesByProject(candidates.map((c) => c.project));
-	return candidates.map(({ project, settings, hooks }): ProfileSource => ({
-		project: project.name,
-		dir: project.dir,
-		volumes: volumes.get(project.name) ?? [],
-		settings,
-		hooks
-	}));
+	// the restic project: only its folder (conf/), its volumes are the cache and the docker CLI
+	return candidates.map(({ project, settings, hooks }): ProfileSource => {
+		const own = project.name === resticProject;
+		return {
+			project: project.name,
+			dir: project.dir,
+			volumes: own ? [] : (volumes.get(project.name) ?? []),
+			settings,
+			hooks: own ? {} : hooks
+		};
+	});
 }
 
 /** Writes `conf/projects.yaml` and schedules again when the config changed. Returns an error. */
@@ -477,7 +484,8 @@ const resticTemplate: ServerTemplate<ResticValues> = {
 	},
 	async tabs(project) {
 		const restic = await getRestic();
-		if (!restic.project || restic.project === project.name) return [];
+		if (!restic.project) return [];
+		if (restic.project === project.name) return [{ id: 'restic' }, { id: 'backups' }];
 		return [{ id: 'backups' }];
 	},
 	async beforeAction(project, action, ctx) {
@@ -485,7 +493,7 @@ const resticTemplate: ServerTemplate<ResticValues> = {
 		const settings = projectSettings(project);
 		if (!settings?.beforeUpdate) return;
 		const restic = await getRestic();
-		if (restic.state === 'missing' || restic.project === project.name) return;
+		if (restic.state === 'missing') return;
 		ctx.log('Backing up before the update\n');
 		await runBackup(project, ctx, settings);
 		ctx.log('\n');
@@ -505,14 +513,17 @@ export default resticTemplate;
 export async function readProjectBackup(name: string) {
 	const project = await loadProject(name);
 	const [restic, volumes] = await Promise.all([getRestic(), projectVolumes(project)]);
+	const isRestic = restic.project === project.name;
 	const hooks = projectHooks(project);
 	return {
 		restic,
 		settings: projectSettings(project),
 		parseError: project.parseError,
-		volumes,
+		volumes: isRestic ? [] : volumes,
 		dir: project.dir,
 		isSelf: project.isSelf,
+		/** the restic project itself: folder only, no hooks, restored by hand */
+		isRestic,
 		hooks: {
 			sets: hooks,
 			candidates: project.compose ? hookCandidates(project.compose, hooks) : []
@@ -533,7 +544,7 @@ async function editHooks(
 	const sources = await readSources(project);
 	const restic = await getRestic();
 	if (restic.project === name) {
-		return { changed: false, error: 'The restic project itself is not backed up.' };
+		return { changed: false, error: 'The restic project has no backup hooks.' };
 	}
 	let next: ReturnType<typeof edit>;
 	try {
@@ -587,8 +598,6 @@ export function removeProjectHooks(name: string, set: string) {
 export async function saveProjectBackup(name: string, settings: ResticSettings | null) {
 	const project = await loadProject(name);
 	const sources = await readSources(project);
-	const restic = await getRestic();
-	if (restic.project === name) return 'The restic project itself is not backed up.';
 	const config = setSection(sources.config, 'restic', resticSection(settings));
 	if (JSON.stringify(config) === JSON.stringify(sources.config)) return null;
 	await saveSources(project, sources, { config });
@@ -730,6 +739,89 @@ export async function forgetSnapshot(
 	});
 }
 
+// ---------------------------------------------------------------------------
+// the repository (Restic tab of the restic project)
+
+/** The restic project and its `profiles.yaml`, 404 for any other project. */
+async function resticProject(name: string) {
+	const project = await loadProject(name);
+	const restic = await getRestic();
+	if (restic.project !== project.name) error(404, `${name} is not the restic project`);
+	return { project, restic, file: path.join(project.dir, CONF_DIR, MAIN_FILE) };
+}
+
+export async function readRepository(name: string) {
+	const { restic, file } = await resticProject(name);
+	const text = await readFile(file, 'utf8').catch(() => '');
+	try {
+		return { restic, ...readMainProfiles(text), parseError: null };
+	} catch (e) {
+		return {
+			restic,
+			repository: '',
+			retention: null,
+			pruneSchedule: '',
+			parseError: e instanceof Error ? e.message : String(e)
+		};
+	}
+}
+
+/** Writes the settings to `profiles.yaml` and schedules again. Returns an error. */
+export async function saveRepository(name: string, settings: RepositorySettings) {
+	const { file } = await resticProject(name);
+	let next: string;
+	try {
+		next = updateMainProfiles(await readFile(file, 'utf8'), settings);
+	} catch (e) {
+		return { changed: false, error: e instanceof Error ? e.message : String(e) };
+	}
+	const old = await readFile(file, 'utf8');
+	if (next === old) return { changed: false, error: null };
+	await writeFile(file, next);
+	return { changed: true, error: await syncRestic() };
+}
+
+export type Maintenance = 'unlock' | 'unlock-all' | 'check' | 'prune';
+
+const MAINTENANCE: Record<Maintenance, { action: string; done: string; args: string[] }> = {
+	// only stale locks: older than 30 min or of a process that is gone
+	unlock: { action: 'Unlock repository', done: 'Repository unlocked', args: ['unlock'] },
+	'unlock-all': {
+		action: 'Unlock repository',
+		done: 'All locks removed',
+		args: ['unlock', '--remove-all']
+	},
+	check: { action: 'Check repository', done: 'Repository checked', args: ['check'] },
+	prune: { action: 'Prune repository', done: 'Repository pruned', args: ['prune'] }
+};
+
+/** Runs a maintenance command on the whole repository, as a job of the restic project. */
+export async function maintainRepository(name: string, kind: Maintenance, user: string | null) {
+	const { project } = await resticProject(name);
+	const container = await readyContainer().catch((e) => error(400, e.message));
+	const { action, done, args } = MAINTENANCE[kind];
+	// unlock must not wait for the lock it removes
+	const flags = kind.startsWith('unlock') ? [] : ['--lock-wait', '1h'];
+	return startJob(project.name, action, user, async (ctx) => {
+		try {
+			await ctx.exec('docker', resticprofile(container, 'default', args, flags));
+			ctx.log(`\n\x1b[32m✔ ${done}\x1b[0m\n`);
+			await logActivity({
+				project: project.name,
+				type: 'backup',
+				level: 'success',
+				message: `${done}${user ? ` by ${user}` : ''}`
+			});
+		} catch (e) {
+			await notifyJobFailed(ctx, 'action_failed', action, e);
+			throw e;
+		}
+	});
+}
+
+// ---------------------------------------------------------------------------
+// restore
+
 interface RestoreOptions {
 	snapshot: string;
 	files: boolean;
@@ -741,6 +833,9 @@ interface RestoreOptions {
 export async function restoreProject(name: string, options: RestoreOptions, user: string | null) {
 	const project = await loadProject(name);
 	if (project.isSelf) error(400, 'Hamn cannot restore its own project. Use restic directly.');
+	if ((await getRestic()).project === name) {
+		error(400, 'The restic project cannot restore itself. Use restic directly.');
+	}
 	if (!project.composeFile) error(400, 'Project has no compose file');
 	if (!options.files && options.volumes.length === 0) error(400, 'Nothing selected to restore');
 	const container = await readyContainer().catch((e) => error(400, e.message));

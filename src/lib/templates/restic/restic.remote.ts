@@ -14,12 +14,16 @@ import {
 	removeProjectHooks,
 	restoreProject,
 	saveProjectBackup,
-	saveProjectHooks
+	saveProjectHooks,
+	maintainRepository,
+	readRepository,
+	saveRepository
 } from './restic.server';
 import { PHASES } from './hooks';
 import { PRESETS } from './presets';
 
 const projectName = v.pipe(v.string(), v.regex(NAME_RE, 'Invalid project name'));
+const keep = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const lines = v.array(v.pipe(v.string(), v.trim(), v.nonEmpty()));
 
 export const getBackup = query(projectName, async (name) => {
@@ -165,5 +169,44 @@ export const removeHooks = command(
 			removeProjectHooks(name, set),
 			`Backup hooks of ${set} removed by ${me.username}`
 		);
+	}
+);
+
+// ---------------------------------------------------------------------------
+// the repository (restic project)
+
+export const getRepository = query(projectName, async (name) => {
+	requireUser();
+	return readRepository(name);
+});
+
+export const saveRepositorySettings = command(
+	v.object({
+		name: projectName,
+		retention: v.nullable(v.object({ keepDaily: keep, keepWeekly: keep, keepMonthly: keep })),
+		pruneSchedule: v.pipe(v.string(), v.trim(), v.regex(/^[^\n"]*$/, 'Invalid schedule'))
+	}),
+	async ({ name, ...settings }) => {
+		const me = requireUserCommand();
+		const { changed, error } = await saveRepository(name, settings);
+		void getRepository(name).refresh();
+		if (changed) {
+			void getFiles(name).refresh();
+			await logActivity({
+				project: name,
+				type: 'edit',
+				message: `Repository settings edited by ${me.username}`
+			});
+		}
+		return { error };
+	}
+);
+
+export const repositoryMaintenance = command(
+	v.object({ name: projectName, kind: v.picklist(['unlock', 'unlock-all', 'check', 'prune']) }),
+	async ({ name, kind }) => {
+		const me = requireUserCommand();
+		const job = await maintainRepository(name, kind, me.username);
+		return { jobId: job.id };
 	}
 );

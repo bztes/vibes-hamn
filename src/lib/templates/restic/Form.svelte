@@ -103,7 +103,7 @@
 	{/if}
 
 	<p class="text-sm text-zinc-500">
-		Runs resticprofile on a schedule. Every other project gets a
+		Runs resticprofile on a schedule. Every project gets a
 		<span class="font-medium text-zinc-700 dark:text-zinc-300">Backups</span> tab to back up its
 		folder and volumes. Hamn writes the profiles to
 		<code class="font-mono text-xs">conf/projects.yaml</code>;

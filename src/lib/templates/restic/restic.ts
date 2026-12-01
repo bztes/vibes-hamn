@@ -1,4 +1,4 @@
-import { stringify } from 'yaml';
+import { isMap, parseDocument, stringify } from 'yaml';
 import { DUMPS_DIR, hookCommand, phaseScripts, type Hooks, type Phase } from './hooks';
 
 /**
@@ -283,11 +283,83 @@ default:
 prune:
   inherit: default
   prune:
-    schedule: "Sun 04:00"
+    schedule: "${DEFAULT_PRUNE_SCHEDULE}"
     schedule-permission: system
     schedule-lock-wait: ${LOCK_WAIT}
     schedule-log: ${SCHEDULE_LOG}
 `;
+}
+
+/** The settings of `profiles.yaml` the Restic tab edits. */
+export interface RepositorySettings {
+	/** `null` = append-only repository: no retention and no prune */
+	retention: Retention | null;
+	/** resticprofile schedule of the prune profile, empty = no scheduled prune */
+	pruneSchedule: string;
+}
+
+export const DEFAULT_PRUNE_SCHEDULE = 'Sun 04:00';
+
+function profilesDocument(text: string) {
+	const doc = parseDocument(text);
+	if (doc.errors.length) throw new Error(`profiles.yaml is invalid: ${doc.errors[0].message}`);
+	if (!isMap(doc.get('default'))) throw new Error('profiles.yaml has no "default" profile');
+	return doc;
+}
+
+const keepValue = (value: unknown) =>
+	typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+
+/** Repository and editable settings of `conf/profiles.yaml`. */
+export function readMainProfiles(text: string): RepositorySettings & { repository: string } {
+	const doc = profilesDocument(text);
+	const repository = doc.getIn(['default', 'repository']);
+	const retention = doc.getIn(['default', 'retention']);
+	const schedule = doc.getIn(['prune', 'prune', 'schedule']);
+	return {
+		repository: typeof repository === 'string' ? repository : '',
+		retention: isMap(retention)
+			? {
+					keepDaily: keepValue(retention.get('keep-daily')),
+					keepWeekly: keepValue(retention.get('keep-weekly')),
+					keepMonthly: keepValue(retention.get('keep-monthly'))
+				}
+			: null,
+		pruneSchedule: typeof schedule === 'string' ? schedule : ''
+	};
+}
+
+/**
+ * Applies the settings to `conf/profiles.yaml`. Comments and other keys (e.g. a
+ * hand-written `keep-last`) are kept.
+ */
+export function updateMainProfiles(text: string, settings: RepositorySettings) {
+	const doc = profilesDocument(text);
+	const { retention, pruneSchedule } = settings;
+	if (!retention) {
+		doc.deleteIn(['default', 'retention']);
+		doc.delete('prune');
+		return doc.toString();
+	}
+	doc.setIn(['default', 'retention', 'after-backup'], true);
+	doc.setIn(['default', 'retention', 'keep-daily'], retention.keepDaily);
+	doc.setIn(['default', 'retention', 'keep-weekly'], retention.keepWeekly);
+	doc.setIn(['default', 'retention', 'keep-monthly'], retention.keepMonthly);
+	if (!pruneSchedule) {
+		doc.delete('prune');
+		return doc.toString();
+	}
+	if (!doc.hasIn(['prune', 'inherit'])) doc.setIn(['prune', 'inherit'], 'default');
+	doc.setIn(['prune', 'prune', 'schedule'], pruneSchedule);
+	const defaults: [string, string][] = [
+		['schedule-permission', 'system'],
+		['schedule-lock-wait', LOCK_WAIT],
+		['schedule-log', SCHEDULE_LOG]
+	];
+	for (const [key, value] of defaults) {
+		if (!doc.hasIn(['prune', 'prune', key])) doc.setIn(['prune', 'prune', key], value);
+	}
+	return doc.toString();
 }
 
 /** Host path of a local repository (it has to be mounted into the container). */

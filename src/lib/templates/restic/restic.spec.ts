@@ -8,6 +8,8 @@ import {
 	pathParts,
 	localRepository,
 	mainProfiles,
+	readMainProfiles,
+	updateMainProfiles,
 	parseSnapshots,
 	pathVolume,
 	parseRepository,
@@ -226,5 +228,59 @@ describe('snapshots', () => {
 		expect(out.map((s) => s.shortId)).toEqual(['bbbbbbbb', 'aaaaaaaa']);
 		expect(out[0]).toMatchObject({ added: 10, size: 100, tags: ['project=x'] });
 		expect(out[1]).toMatchObject({ added: null, size: null, tags: [] });
+	});
+});
+
+describe('repository settings', () => {
+	const retention = { keepDaily: 7, keepWeekly: 4, keepMonthly: 6 };
+	const main = mainProfiles('/srv/backups/restic', retention);
+
+	it('reads the generated profiles.yaml', () => {
+		expect(readMainProfiles(main)).toEqual({
+			repository: '/srv/backups/restic',
+			retention,
+			pruneSchedule: 'Sun 04:00'
+		});
+		expect(readMainProfiles(mainProfiles('rest:https://b.dev/', null))).toEqual({
+			repository: 'rest:https://b.dev/',
+			retention: null,
+			pruneSchedule: ''
+		});
+	});
+
+	it('updates retention and the prune schedule, keeping comments and other keys', () => {
+		const edited = main.replace('keep-monthly: 6', 'keep-monthly: 6\n    keep-last: 3');
+		const next = updateMainProfiles(edited, {
+			retention: { keepDaily: 14, keepWeekly: 8, keepMonthly: 12 },
+			pruneSchedule: 'daily'
+		});
+		expect(next).toContain('# resticprofile configuration');
+		const parsed = parse(next);
+		expect(parsed.default.retention).toEqual({
+			'after-backup': true,
+			'keep-daily': 14,
+			'keep-weekly': 8,
+			'keep-monthly': 12,
+			'keep-last': 3
+		});
+		expect(parsed.prune.prune.schedule).toBe('daily');
+		expect(parsed.prune.prune['schedule-permission']).toBe('system');
+	});
+
+	it('switches to append-only and back', () => {
+		const appendOnly = updateMainProfiles(main, { retention: null, pruneSchedule: '' });
+		expect(parse(appendOnly).default.retention).toBeUndefined();
+		expect(parse(appendOnly).prune).toBeUndefined();
+		const back = parse(updateMainProfiles(appendOnly, { retention, pruneSchedule: 'Sun 04:00' }));
+		expect(back.default.retention['keep-daily']).toBe(7);
+		expect(back.prune).toMatchObject({ inherit: 'default', prune: { schedule: 'Sun 04:00' } });
+	});
+
+	it('removes the prune profile without a schedule', () => {
+		expect(parse(updateMainProfiles(main, { retention, pruneSchedule: '' })).prune).toBeUndefined();
+	});
+
+	it('rejects a file without a default profile', () => {
+		expect(() => readMainProfiles('version: "1"\n')).toThrow(/default/);
 	});
 });

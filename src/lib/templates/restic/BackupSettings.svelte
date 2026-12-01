@@ -18,8 +18,16 @@
 		name,
 		settings,
 		volumes,
-		dir
-	}: { name: string; settings: ResticSettings | null; volumes: string[]; dir: string } = $props();
+		dir,
+		folderOnly = false
+	}: {
+		name: string;
+		settings: ResticSettings | null;
+		volumes: string[];
+		dir: string;
+		/** only the project folder is backed up (the restic project) */
+		folderOnly?: boolean;
+	} = $props();
 
 	// the parent re-mounts this component when the stored settings change
 	// svelte-ignore state_referenced_locally
@@ -175,25 +183,27 @@
 			</Field>
 			<ExcludePicker bind:open={picking} {name} {dir} {patterns} ontoggle={toggleExclude} />
 
-			<div class="grid gap-2">
-				<p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Volumes</p>
-				{#if allVolumes.length === 0}
-					<p class="text-xs text-zinc-500">
-						This project has no volumes (yet). Volumes show up here once they were created by a
-						deploy.
-					</p>
-				{:else}
-					<div class="grid gap-2 sm:grid-cols-2">
-						{#each allVolumes as volume (volume)}
-							<Switch
-								bind:checked={form.included[volume]}
-								label={volume}
-								description={volumes.includes(volume) ? undefined : 'does not exist'}
-							/>
-						{/each}
-					</div>
-				{/if}
-			</div>
+			{#if !folderOnly}
+				<div class="grid gap-2">
+					<p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Volumes</p>
+					{#if allVolumes.length === 0}
+						<p class="text-xs text-zinc-500">
+							This project has no volumes (yet). Volumes show up here once they were created by a
+							deploy.
+						</p>
+					{:else}
+						<div class="grid gap-2 sm:grid-cols-2">
+							{#each allVolumes as volume (volume)}
+								<Switch
+									bind:checked={form.included[volume]}
+									label={volume}
+									description={volumes.includes(volume) ? undefined : 'does not exist'}
+								/>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 
 		{#if problem}

@@ -42,15 +42,31 @@
 		</Alert>
 	{/if}
 
+	{#if backup.isRestic}
+		<Alert size="sm">
+			Backs up the configuration of restic (<code class="font-mono text-xs">conf/</code>, including
+			the password), not its cache. Restic can't restore its own project from here: restore it with
+			restic directly. Still keep a copy of the password somewhere else — the backup is encrypted
+			with it.
+		</Alert>
+	{/if}
 	{#if backup.parseError}
 		<p class="text-sm text-red-600 dark:text-red-400">
 			The compose file could not be parsed: {backup.parseError}
 		</p>
 	{:else}
 		{#key key}
-			<BackupSettings {name} settings={backup.settings} volumes={backup.volumes} dir={backup.dir} />
+			<BackupSettings
+				{name}
+				settings={backup.settings}
+				volumes={backup.volumes}
+				dir={backup.dir}
+				folderOnly={backup.isRestic}
+			/>
 		{/key}
-		<Hooks {name} sets={backup.hooks.sets} candidates={backup.hooks.candidates} />
+		{#if !backup.isRestic}
+			<Hooks {name} sets={backup.hooks.sets} candidates={backup.hooks.candidates} />
+		{/if}
 		{#if restic.state === 'ready'}
 			<!-- the repository can be slow or unreachable: don't hold back the settings -->
 			<svelte:boundary>
@@ -58,8 +74,9 @@
 					{name}
 					dir={backup.dir}
 					enabled={backup.settings !== null}
-					canRestore={!backup.isSelf}
+					canRestore={!backup.isSelf && !backup.isRestic}
 					hooks={Object.keys(backup.hooks.sets).length > 0}
+					resticProject={restic.project}
 				/>
 				{#snippet pending()}
 					<Card title="Snapshots" description="Backups of this project in the restic repository.">

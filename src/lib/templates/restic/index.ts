@@ -1,7 +1,8 @@
-import { DatabaseBackup } from '@lucide/svelte';
+import { Database, DatabaseBackup } from '@lucide/svelte';
 import type { Template } from '../types';
 import Form from './Form.svelte';
 import Backups from './Backups.svelte';
+import Repository from './Repository.svelte';
 
 export interface ResticValues {
 	/** folder on this host or restic repository string */
@@ -37,7 +38,11 @@ const restic: Template<ResticValues> = {
 		appendOnly: false
 	}),
 	form: Form,
-	tabs: [{ id: 'backups', label: 'Backups', icon: DatabaseBackup, component: Backups }]
+	tabs: [
+		// only on the restic project
+		{ id: 'restic', label: 'Restic', icon: Database, component: Repository },
+		{ id: 'backups', label: 'Backups', icon: DatabaseBackup, component: Backups }
+	]
 };
 
 export default restic;
