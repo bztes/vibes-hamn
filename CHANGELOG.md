@@ -1,5 +1,11 @@
 # @bztes/vibes-dockit
 
+## 0.13.1
+
+### Patch Changes
+
+- [`9c29583`](https://github.com/bztes/vibes-hamn/commit/9c29583fb750c9ead263398d654d490e238c1ef8) Thanks [@bztes](https://github.com/bztes)! - Restic: fix scheduling failing on the resume script
+
 ## 0.13.0
 
 ### Minor Changes
