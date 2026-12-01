@@ -1,5 +1,15 @@
 # @bztes/vibes-dockit
 
+## 0.13.0
+
+### Minor Changes
+
+- [`7d14c1e`](https://github.com/bztes/vibes-hamn/commit/7d14c1e7a8d8c79139f95785ec5c5df3df7525ad) Thanks [@bztes](https://github.com/bztes)! - Restic: pause or stop services during backups instead of backup hooks
+
+- [`01f5ddb`](https://github.com/bztes/vibes-hamn/commit/01f5ddbe201e6be505c773222612e2a83b438edc) Thanks [@bztes](https://github.com/bztes)! - Restic: multiple repositories per project
+
+- [`ee730ef`](https://github.com/bztes/vibes-hamn/commit/ee730ef88caabbed913620c5746fc14cc5f984a9) Thanks [@bztes](https://github.com/bztes)! - Restic tab with retention, maintenance and unlock; restic backs up its own config
+
 ## 0.12.0
 
 ### Minor Changes
