@@ -25,6 +25,7 @@ import {
 	loadProject,
 	readSources,
 	saveSources,
+	validateCompose,
 	type ProjectInfo
 } from '#lib/server/projects.js';
 import { renameGeneratedFile } from '#lib/server/legacy.js';
@@ -52,12 +53,17 @@ import {
 	mainProfiles,
 	parseSnapshots,
 	pathParts,
-	profileName,
 	projectTag,
 	parseRepository,
-	readMainProfiles,
 	readRestic,
-	updateMainProfiles,
+	readRepositories,
+	updateRepository,
+	addRepository,
+	removeRepository,
+	repositoryMount,
+	projectProfile,
+	passwordFile,
+	DEFAULT_REPOSITORY,
 	repositoryProblem,
 	resolveExclude,
 	resticSection,
@@ -65,6 +71,7 @@ import {
 	CONFIG_DIR,
 	VOLUMES_DIR,
 	type ProfileSource,
+	type RepositoryConfig,
 	type RepositorySettings,
 	type ResticSettings,
 	type Snapshot
@@ -86,7 +93,6 @@ const REPOSITORY = 'creativeprojects/resticprofile';
 const CONF_DIR = 'conf';
 const MAIN_FILE = 'profiles.yaml';
 const PROFILES_FILE = 'projects.yaml';
-const PASSWORD_FILE = 'password';
 
 /** resticprofile only adds jobs: the crontab is emptied first (`crontab -r` would break `crontab -l`) */
 const SCHEDULE_ALL = 'crontab - </dev/null; resticprofile --no-ansi schedule --all';
@@ -121,6 +127,37 @@ function projectSettings(project: ProjectInfo) {
 
 function projectHooks(project: ProjectInfo) {
 	return readHooks(getSection(project.config, HOOKS_SECTION));
+}
+
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Whether a local repository folder contains the projects folder (it would back up itself). */
+function containsRoot(dir: string | null) {
+	return !!dir && (dir === '/' || dir === getRoot() || getRoot().startsWith(`${dir}/`));
+}
+
+const readMainFile = (dir: string) =>
+	readFile(path.join(dir, CONF_DIR, MAIN_FILE), 'utf8').catch(() => '');
+
+/** Names of the repositories in the text of `profiles.yaml`, `default` first. */
+function repositoryNamesIn(text: string) {
+	try {
+		return readRepositories(text).map((r) => r.name);
+	} catch {
+		// a broken file: the backups keep going to the default repository
+		return [DEFAULT_REPOSITORY];
+	}
+}
+
+/** Names of the repositories in `profiles.yaml` of the restic project, `default` first. */
+async function repositoryNames(dir?: string | null): Promise<string[]> {
+	dir ??= (await getRestic()).dir;
+	return dir ? repositoryNamesIn(await readMainFile(dir)) : [];
+}
+
+/** The repositories of a project's settings that exist, in their order. */
+function validRepositories(settings: ResticSettings, names: string[]) {
+	return settings.repositories.filter((r) => names.includes(r));
 }
 
 let cache: { at: number; promise: Promise<ResticInfo> } | undefined;
@@ -272,7 +309,7 @@ function projectStates(projects: ProjectInfo[]): ProjectState[] {
 	}));
 }
 
-async function profileSources(states: ProjectState[], resticProject: string) {
+async function profileSources(states: ProjectState[], resticProject: string, names: string[]) {
 	const candidates = states.flatMap(({ project, settings, hooks }) =>
 		settings ? [{ project, settings, hooks }] : []
 	);
@@ -286,7 +323,8 @@ async function profileSources(states: ProjectState[], resticProject: string) {
 			dir: project.dir,
 			volumes: own ? [] : (volumes.get(project.name) ?? []),
 			settings,
-			hooks: own ? {} : hooks
+			hooks: own ? {} : hooks,
+			repositories: validRepositories(settings, names)
 		};
 	});
 }
@@ -297,14 +335,16 @@ async function doSync(): Promise<string | null> {
 	const restic = await getRestic(projects);
 	const dir = restic.dir;
 	if (!dir || !restic.project) return null;
-	const profiles = projectProfiles(await profileSources(projectStates(projects), restic.project));
+	const main = await readMainFile(dir);
+	const profiles = projectProfiles(
+		await profileSources(projectStates(projects), restic.project, repositoryNamesIn(main))
+	);
 	await renameGeneratedFile(path.join(dir, CONF_DIR), MAIN_FILE, 'dockit.yaml', PROFILES_FILE);
 	await writeIfChanged(path.join(dir, CONF_DIR, PROFILES_FILE), profiles);
 	watchConf(path.join(dir, CONF_DIR));
 	startInterval();
 	if (restic.state !== 'ready' || !restic.container) return null;
 
-	const main = await readFile(path.join(dir, CONF_DIR, MAIN_FILE), 'utf8').catch(() => '');
 	const state = `${restic.container.id}\n${main}\n${profiles}`;
 	if (state === applied) return lastError;
 	const container = restic.container.id;
@@ -455,8 +495,7 @@ const resticTemplate: ServerTemplate<ResticValues> = {
 			appendOnly
 		} = values;
 		const rest = parseRepository(repository)?.backend === 'rest';
-		const repo = localRepository(repository);
-		if (repo && (repo === '/' || repo === getRoot() || getRoot().startsWith(`${repo}/`))) {
+		if (containsRoot(localRepository(repository))) {
 			error(400, 'The repository must not contain the projects folder');
 		}
 		return {
@@ -474,7 +513,7 @@ const resticTemplate: ServerTemplate<ResticValues> = {
 					appendOnly ? null : { keepDaily, keepWeekly, keepMonthly }
 				),
 				[`${CONF_DIR}/${PROFILES_FILE}`]: projectProfiles([]),
-				[`${CONF_DIR}/${PASSWORD_FILE}`]: `${password}\n`
+				[`${CONF_DIR}/${passwordFile(DEFAULT_REPOSITORY)}`]: `${password}\n`
 			}
 		};
 	},
@@ -512,7 +551,11 @@ export default resticTemplate;
 
 export async function readProjectBackup(name: string) {
 	const project = await loadProject(name);
-	const [restic, volumes] = await Promise.all([getRestic(), projectVolumes(project)]);
+	const [restic, volumes, repositories] = await Promise.all([
+		getRestic(),
+		projectVolumes(project),
+		repositoryNames()
+	]);
 	const isRestic = restic.project === project.name;
 	const hooks = projectHooks(project);
 	return {
@@ -524,6 +567,8 @@ export async function readProjectBackup(name: string) {
 		isSelf: project.isSelf,
 		/** the restic project itself: folder only, no hooks, restored by hand */
 		isRestic,
+		/** the repositories a project can be backed up to, `default` first */
+		repositories,
 		hooks: {
 			sets: hooks,
 			candidates: project.compose ? hookCandidates(project.compose, hooks) : []
@@ -554,7 +599,7 @@ async function editHooks(
 			readRestic(getSection(sources.config, 'restic'))
 		);
 	} catch (e) {
-		return { changed: false, error: e instanceof Error ? e.message : String(e) };
+		return { changed: false, error: errorMessage(e) };
 	}
 	let config = setSection(sources.config, HOOKS_SECTION, hooksSection(next.hooks));
 	if (next.settings !== undefined)
@@ -653,11 +698,12 @@ export async function checkProjectExclude(name: string, patterns: string[]) {
 	return { results, truncated: scanned > CHECK_LIMIT };
 }
 
-export async function listSnapshots(name: string): Promise<Snapshot[]> {
+/** The snapshots of a project in one repository. */
+export async function listSnapshots(name: string, repository: string): Promise<Snapshot[]> {
 	const container = await readyContainer();
 	const args = resticprofile(
 		container,
-		'default',
+		repository,
 		['snapshots', '--json', '--tag', projectTag(name)],
 		['-q']
 	);
@@ -680,13 +726,46 @@ export async function listSnapshots(name: string): Promise<Snapshot[]> {
 	}
 }
 
+/**
+ * The snapshots of a project in each of its repositories (all of them when it is not
+ * backed up: older snapshots may still be there). An error is per repository.
+ */
+export async function projectSnapshots(name: string) {
+	const [project, names] = await Promise.all([loadProject(name), repositoryNames()]);
+	const settings = projectSettings(project);
+	const repos = settings ? validRepositories(settings, names) : names;
+	return Promise.all(
+		repos.map(async (repository) => {
+			try {
+				return { repository, snapshots: await listSnapshots(name, repository), error: null };
+			} catch (e) {
+				return { repository, snapshots: [] as Snapshot[], error: errorMessage(e) };
+			}
+		})
+	);
+}
+
+/** A repository of `profiles.yaml`, 400 otherwise. */
+async function knownRepository(repository: string) {
+	if (!(await repositoryNames()).includes(repository)) {
+		error(400, `There is no repository ${repository}`);
+	}
+	return repository;
+}
+
 async function runBackup(project: ProjectInfo, ctx: JobContext, settings: ResticSettings | null) {
 	const container = await readyContainer();
 	if (!settings) throw new Error(`Backups of ${project.name} are disabled`);
 	// the profile has to know the latest settings and volumes
 	const problem = await syncRestic();
 	if (problem) throw new Error(problem);
-	await ctx.exec('docker', resticprofile(container, profileName(project.name), ['backup']));
+	const [first] = validRepositories(settings, await repositoryNames());
+	if (!first) throw new Error(`None of the repositories of ${project.name} exists`);
+	// backs up to the other repositories after this one (run-after of its profile)
+	await ctx.exec(
+		'docker',
+		resticprofile(container, projectProfile(project.name, first), ['backup'])
+	);
 }
 
 export async function backupProject(name: string, user: string | null) {
@@ -711,26 +790,29 @@ export async function backupProject(name: string, user: string | null) {
 /** Forgets a snapshot of the project, `prune` also removes its data from the repository. */
 export async function forgetSnapshot(
 	name: string,
+	repository: string,
 	id: string,
 	prune: boolean,
 	user: string | null
 ) {
-	const project = await loadProject(name);
+	const [project] = await Promise.all([loadProject(name), knownRepository(repository)]);
 	const container = await readyContainer().catch((e) => error(400, e.message));
-	const snapshot = (await listSnapshots(name)).find((s) => s.id === id || s.shortId === id);
+	const snapshot = (await listSnapshots(name, repository)).find(
+		(s) => s.id === id || s.shortId === id
+	);
 	if (!snapshot) error(404, 'Snapshot not found');
 	return startJob(project.name, `Delete snapshot ${snapshot.shortId}`, user, async (ctx) => {
 		try {
 			await ctx.exec(
 				'docker',
-				resticprofile(container, 'default', ['forget', ...(prune ? ['--prune'] : []), snapshot.id])
+				resticprofile(container, repository, ['forget', ...(prune ? ['--prune'] : []), snapshot.id])
 			);
 			ctx.log('\n\x1b[32m✔ Snapshot deleted\x1b[0m\n');
 			await logActivity({
 				project: project.name,
 				type: 'backup',
 				level: 'success',
-				message: `Deleted snapshot ${snapshot.shortId}${user ? ` by ${user}` : ''}`
+				message: `Deleted snapshot ${snapshot.shortId} from ${repository}${user ? ` by ${user}` : ''}`
 			});
 		} catch (e) {
 			await notifyJobFailed(ctx, 'action_failed', 'Delete snapshot', e);
@@ -750,61 +832,189 @@ async function resticProject(name: string) {
 	return { project, restic, file: path.join(project.dir, CONF_DIR, MAIN_FILE) };
 }
 
-export async function readRepository(name: string) {
-	const { restic, file } = await resticProject(name);
-	const text = await readFile(file, 'utf8').catch(() => '');
-	try {
-		return { restic, ...readMainProfiles(text), parseError: null };
-	} catch (e) {
-		return {
-			restic,
-			repository: '',
-			retention: null,
-			pruneSchedule: '',
-			parseError: e instanceof Error ? e.message : String(e)
-		};
-	}
+/** Folders mounted into the restic container, `null` = there is no container. */
+async function containerMounts(restic: ResticInfo) {
+	if (!restic.container) return null;
+	const [details] = await inspectContainers([restic.container.id]).catch(() => []);
+	return details ? details.mounts.map((m) => m.Destination) : null;
 }
 
-/** Writes the settings to `profiles.yaml` and schedules again. Returns an error. */
-export async function saveRepository(name: string, settings: RepositorySettings) {
-	const { file } = await resticProject(name);
+const isMounted = (dir: string, mounts: string[]) =>
+	mounts.some((m) => dir === m || dir.startsWith(`${m.replace(/\/+$/, '')}/`));
+
+export async function readRepositoriesInfo(name: string) {
+	const { restic, file } = await resticProject(name);
+	const text = await readFile(file, 'utf8').catch(() => '');
+	let repos: RepositoryConfig[];
+	try {
+		repos = readRepositories(text);
+	} catch (e) {
+		return { restic, repositories: [], parseError: errorMessage(e) };
+	}
+	const local = repos.some((r) => localRepository(r.repository));
+	const [mounts, projects] = await Promise.all([
+		local ? containerMounts(restic) : null,
+		listProjects()
+	]);
+	const chosen = projects.map((p) => ({
+		name: p.name,
+		repositories: projectSettings(p)?.repositories ?? []
+	}));
+	return {
+		restic,
+		parseError: null,
+		repositories: repos.map((r) => {
+			const dir = localRepository(r.repository);
+			return {
+				...r,
+				/** a folder on this host that the container doesn't see yet (deploy needed) */
+				unmounted: !!dir && !!mounts && !isMounted(dir, mounts),
+				/** projects backed up to it */
+				projects: chosen.filter((p) => p.repositories.includes(r.name)).map((p) => p.name)
+			};
+		})
+	};
+}
+
+/** Writes `profiles.yaml` when it changed and schedules again. */
+async function writeProfiles(file: string, edit: (text: string) => string) {
+	const old = await readFile(file, 'utf8');
 	let next: string;
 	try {
-		next = updateMainProfiles(await readFile(file, 'utf8'), settings);
+		next = edit(old);
 	} catch (e) {
-		return { changed: false, error: e instanceof Error ? e.message : String(e) };
+		return { changed: false, error: errorMessage(e) };
 	}
-	const old = await readFile(file, 'utf8');
 	if (next === old) return { changed: false, error: null };
 	await writeFile(file, next);
 	return { changed: true, error: await syncRestic() };
+}
+
+/** Writes the settings of a repository to `profiles.yaml`. */
+export async function saveRepository(
+	name: string,
+	repository: string,
+	settings: RepositorySettings
+) {
+	const { file } = await resticProject(name);
+	return writeProfiles(file, (text) => updateRepository(text, repository, settings));
+}
+
+/** Mounts or unmounts the folder of a local repository in the override file. Returns an error. */
+async function mountRepository(project: ProjectInfo, dir: string, mount: boolean) {
+	const sources = await readSources(project);
+	let override: string;
+	try {
+		override = repositoryMount(sources.override, dir, mount);
+	} catch (e) {
+		return errorMessage(e);
+	}
+	if (override === sources.override) return null;
+	const problem = await validateCompose(project.dir, sources.compose, undefined, override);
+	if (problem) return problem;
+	await saveSources(project, sources, { override });
+	return null;
+}
+
+export interface NewRepository extends RepositorySettings {
+	name: string;
+	repository: string;
+	password: string;
+	restUser: string;
+	restPassword: string;
+}
+
+/** Adds a repository: its profile, password file and (for a folder) the mount. */
+export async function addProjectRepository(name: string, input: NewRepository) {
+	const { project, file } = await resticProject(name);
+	const problem = repositoryProblem(input);
+	if (problem) return { changed: false, error: problem };
+	const repository = input.repository.trim();
+	const dir = localRepository(repository);
+	if (containsRoot(dir)) {
+		return { changed: false, error: 'The repository must not contain the projects folder' };
+	}
+	const rest = parseRepository(repository)?.backend === 'rest';
+	const env =
+		rest && (input.restUser || input.restPassword)
+			? { RESTIC_REST_USERNAME: input.restUser, RESTIC_REST_PASSWORD: input.restPassword }
+			: undefined;
+	const text = await readFile(file, 'utf8');
+	let next: string;
+	try {
+		next = addRepository(text, input.name, repository, input, env);
+	} catch (e) {
+		return { changed: false, error: errorMessage(e) };
+	}
+	if (dir) {
+		const mountProblem = await mountRepository(project, dir, true);
+		if (mountProblem) return { changed: false, error: mountProblem };
+	}
+	await writeFile(
+		path.join(project.dir, CONF_DIR, passwordFile(input.name)),
+		`${input.password}\n`,
+		{
+			mode: 0o600
+		}
+	);
+	await writeFile(file, next);
+	return { changed: true, error: await syncRestic() };
+}
+
+/**
+ * Removes a repository from `profiles.yaml` (and its mount). Its password file stays:
+ * the snapshots in the repository are still encrypted with it.
+ */
+export async function removeProjectRepository(name: string, repository: string) {
+	const { project, file } = await resticProject(name);
+	let repos: RepositoryConfig[] = [];
+	const res = await writeProfiles(file, (text) => {
+		repos = readRepositories(text);
+		return removeRepository(text, repository);
+	});
+	const target = repos.find((r) => r.name === repository);
+	if (res.error || !target) return res;
+	const dir = localRepository(target.repository);
+	// the default repository is mounted in compose.yaml, the others in the override file
+	const shared = repos.some((r) => r.name !== repository && localRepository(r.repository) === dir);
+	if (dir && !shared) {
+		const problem = await mountRepository(project, dir, false);
+		if (problem) return { changed: true, error: problem };
+	}
+	return res;
 }
 
 export type Maintenance = 'unlock' | 'unlock-all' | 'check' | 'prune';
 
 const MAINTENANCE: Record<Maintenance, { action: string; done: string; args: string[] }> = {
 	// only stale locks: older than 30 min or of a process that is gone
-	unlock: { action: 'Unlock repository', done: 'Repository unlocked', args: ['unlock'] },
+	unlock: { action: 'Unlock', done: 'unlocked', args: ['unlock'] },
 	'unlock-all': {
-		action: 'Unlock repository',
-		done: 'All locks removed',
+		action: 'Unlock',
+		done: 'unlocked (all locks)',
 		args: ['unlock', '--remove-all']
 	},
-	check: { action: 'Check repository', done: 'Repository checked', args: ['check'] },
-	prune: { action: 'Prune repository', done: 'Repository pruned', args: ['prune'] }
+	check: { action: 'Check', done: 'checked', args: ['check'] },
+	prune: { action: 'Prune', done: 'pruned', args: ['prune'] }
 };
 
-/** Runs a maintenance command on the whole repository, as a job of the restic project. */
-export async function maintainRepository(name: string, kind: Maintenance, user: string | null) {
-	const { project } = await resticProject(name);
+/** Runs a maintenance command on a whole repository, as a job of the restic project. */
+export async function maintainRepository(
+	name: string,
+	repository: string,
+	kind: Maintenance,
+	user: string | null
+) {
+	const [{ project }] = await Promise.all([resticProject(name), knownRepository(repository)]);
 	const container = await readyContainer().catch((e) => error(400, e.message));
-	const { action, done, args } = MAINTENANCE[kind];
+	const { args } = MAINTENANCE[kind];
+	const action = `${MAINTENANCE[kind].action} repository ${repository}`;
+	const done = `Repository ${repository} ${MAINTENANCE[kind].done}`;
 	// unlock must not wait for the lock it removes
 	const flags = kind.startsWith('unlock') ? [] : ['--lock-wait', '1h'];
 	return startJob(project.name, action, user, async (ctx) => {
 		try {
-			await ctx.exec('docker', resticprofile(container, 'default', args, flags));
+			await ctx.exec('docker', resticprofile(container, repository, args, flags));
 			ctx.log(`\n\x1b[32m✔ ${done}\x1b[0m\n`);
 			await logActivity({
 				project: project.name,
@@ -823,6 +1033,7 @@ export async function maintainRepository(name: string, kind: Maintenance, user: 
 // restore
 
 interface RestoreOptions {
+	repository: string;
 	snapshot: string;
 	files: boolean;
 	volumes: string[];
@@ -838,8 +1049,12 @@ export async function restoreProject(name: string, options: RestoreOptions, user
 	}
 	if (!project.composeFile) error(400, 'Project has no compose file');
 	if (!options.files && options.volumes.length === 0) error(400, 'Nothing selected to restore');
+	const repository = await knownRepository(options.repository);
 	const container = await readyContainer().catch((e) => error(400, e.message));
-	const [snapshots, containers] = await Promise.all([listSnapshots(name), listContainers()]);
+	const [snapshots, containers] = await Promise.all([
+		listSnapshots(name, repository),
+		listContainers()
+	]);
 	const snapshot = snapshots.find(
 		(s) => s.id === options.snapshot || s.shortId === options.snapshot
 	);
@@ -875,7 +1090,7 @@ export async function restoreProject(name: string, options: RestoreOptions, user
 			const restore = (p: string, exclude: string[] = []) =>
 				ctx.exec(
 					'docker',
-					resticprofile(container, 'default', [
+					resticprofile(container, repository, [
 						'restore',
 						`${snapshot.id}:${p}`,
 						'--target',

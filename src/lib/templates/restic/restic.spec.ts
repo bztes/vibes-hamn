@@ -8,8 +8,12 @@ import {
 	pathParts,
 	localRepository,
 	mainProfiles,
-	readMainProfiles,
-	updateMainProfiles,
+	addRepository,
+	readRepositories,
+	removeRepository,
+	repositoryMount,
+	repositoryNameProblem,
+	updateRepository,
 	parseSnapshots,
 	pathVolume,
 	parseRepository,
@@ -26,7 +30,8 @@ describe('restic section', () => {
 			schedule: 'daily',
 			exclude: ['/logs', '*.tmp'],
 			excludeVolumes: ['app_cache'],
-			beforeUpdate: true
+			beforeUpdate: true,
+			repositories: ['default']
 		};
 		const section = resticSection(settings);
 		expect(section).toEqual({
@@ -39,11 +44,32 @@ describe('restic section', () => {
 	});
 
 	it('an empty section is backed up with the defaults, none is not backed up', () => {
-		const none = { schedule: '', exclude: [], excludeVolumes: [], beforeUpdate: false };
+		const none = {
+			schedule: '',
+			exclude: [],
+			excludeVolumes: [],
+			beforeUpdate: false,
+			repositories: ['default']
+		};
 		expect(resticSection(none)).toEqual({});
 		expect(readRestic({})).toEqual(none);
 		expect(resticSection(null)).toBeNull();
 		expect(readRestic(null)).toBeNull();
+	});
+
+	it('stores the repositories unless it is only the default one', () => {
+		const settings = {
+			schedule: '',
+			exclude: [],
+			excludeVolumes: [],
+			beforeUpdate: false,
+			repositories: ['offsite', 'default']
+		};
+		expect(resticSection(settings)).toEqual({ repositories: ['offsite', 'default'] });
+		expect(readRestic({ repositories: ['offsite', 'default'] })?.repositories).toEqual([
+			'offsite',
+			'default'
+		]);
 	});
 });
 
@@ -88,8 +114,10 @@ describe('profiles', () => {
 						schedule: 'daily',
 						exclude: ['/logs'],
 						excludeVolumes: ['app_cache'],
-						beforeUpdate: false
+						beforeUpdate: false,
+						repositories: ['default']
 					},
+					repositories: ['default'],
 					hooks: {
 						db: { 'pre-backup': 'docker exec app-db-1 true', 'post-restore': 'true' },
 						cache: { 'pre-backup': 'docker exec app-cache-1 true', 'backup-failed': 'echo no' }
@@ -99,7 +127,14 @@ describe('profiles', () => {
 					project: 'default',
 					dir: '/opt/stacks/default',
 					volumes: [],
-					settings: { schedule: '', exclude: [], excludeVolumes: [], beforeUpdate: false },
+					settings: {
+						schedule: '',
+						exclude: [],
+						excludeVolumes: [],
+						beforeUpdate: false,
+						repositories: ['default']
+					},
+					repositories: ['default'],
 					hooks: {}
 				}
 			])
@@ -130,6 +165,58 @@ describe('profiles', () => {
 		// without hooks there is nothing to call
 		expect(out['project-default'].backup['run-before']).toBeUndefined();
 		expect(out.default).toBeUndefined();
+	});
+
+	it('backs up to the other repositories after the first one', () => {
+		const out = parse(
+			projectProfiles([
+				{
+					project: 'app',
+					dir: '/opt/stacks/app',
+					volumes: [],
+					settings: {
+						schedule: 'daily',
+						exclude: [],
+						excludeVolumes: [],
+						beforeUpdate: false,
+						repositories: ['offsite', 'default']
+					},
+					repositories: ['offsite', 'default'],
+					hooks: { db: { 'pre-backup': 'dump', 'post-backup': 'done' } }
+				}
+			])
+		);
+		const first = out['project-app@offsite'];
+		expect(first.inherit).toBe('offsite');
+		expect(first.backup.schedule).toBe('daily');
+		expect(first.backup['run-before']).toHaveLength(1);
+		// the other repositories first, then the post-backup hooks
+		expect(first.backup['run-after'][0]).toBe(
+			'resticprofile --no-ansi --lock-wait 2h -c /resticprofile/profiles.yaml -n project-app backup'
+		);
+		expect(first.backup['run-after'][1]).toContain('done');
+		const second = out['project-app'];
+		expect(second.inherit).toBe('default');
+		expect(second.backup.schedule).toBeUndefined();
+		expect(second.backup['run-before']).toBeUndefined();
+		expect(second.backup.tag).toEqual(['project=app']);
+		expect(second.retention).toEqual(first.retention);
+	});
+
+	it('skips a project without an existing repository', () => {
+		const settings = {
+			schedule: '',
+			exclude: [],
+			excludeVolumes: [],
+			beforeUpdate: false,
+			repositories: ['gone']
+		};
+		const out = parse(
+			projectProfiles([
+				{ project: 'app', dir: '/a', volumes: [], settings, repositories: [], hooks: {} }
+			])
+		);
+		expect(Object.keys(out)).toEqual(['version', 'global']);
 	});
 
 	it('writes a valid main file', () => {
@@ -231,26 +318,27 @@ describe('snapshots', () => {
 	});
 });
 
-describe('repository settings', () => {
+describe('repositories', () => {
 	const retention = { keepDaily: 7, keepWeekly: 4, keepMonthly: 6 };
 	const main = mainProfiles('/srv/backups/restic', retention);
 
 	it('reads the generated profiles.yaml', () => {
-		expect(readMainProfiles(main)).toEqual({
-			repository: '/srv/backups/restic',
-			retention,
-			pruneSchedule: 'Sun 04:00'
-		});
-		expect(readMainProfiles(mainProfiles('rest:https://b.dev/', null))).toEqual({
-			repository: 'rest:https://b.dev/',
-			retention: null,
-			pruneSchedule: ''
-		});
+		expect(readRepositories(main)).toEqual([
+			{
+				name: 'default',
+				repository: '/srv/backups/restic',
+				retention,
+				pruneSchedule: 'Sun 04:00'
+			}
+		]);
+		expect(readRepositories(mainProfiles('rest:https://b.dev/', null))).toEqual([
+			{ name: 'default', repository: 'rest:https://b.dev/', retention: null, pruneSchedule: '' }
+		]);
 	});
 
 	it('updates retention and the prune schedule, keeping comments and other keys', () => {
 		const edited = main.replace('keep-monthly: 6', 'keep-monthly: 6\n    keep-last: 3');
-		const next = updateMainProfiles(edited, {
+		const next = updateRepository(edited, 'default', {
 			retention: { keepDaily: 14, keepWeekly: 8, keepMonthly: 12 },
 			pruneSchedule: 'daily'
 		});
@@ -268,19 +356,73 @@ describe('repository settings', () => {
 	});
 
 	it('switches to append-only and back', () => {
-		const appendOnly = updateMainProfiles(main, { retention: null, pruneSchedule: '' });
+		const appendOnly = updateRepository(main, 'default', { retention: null, pruneSchedule: '' });
 		expect(parse(appendOnly).default.retention).toBeUndefined();
 		expect(parse(appendOnly).prune).toBeUndefined();
-		const back = parse(updateMainProfiles(appendOnly, { retention, pruneSchedule: 'Sun 04:00' }));
+		const back = parse(
+			updateRepository(appendOnly, 'default', { retention, pruneSchedule: 'Sun 04:00' })
+		);
 		expect(back.default.retention['keep-daily']).toBe(7);
 		expect(back.prune).toMatchObject({ inherit: 'default', prune: { schedule: 'Sun 04:00' } });
 	});
 
 	it('removes the prune profile without a schedule', () => {
-		expect(parse(updateMainProfiles(main, { retention, pruneSchedule: '' })).prune).toBeUndefined();
+		const next = updateRepository(main, 'default', { retention, pruneSchedule: '' });
+		expect(parse(next).prune).toBeUndefined();
+	});
+
+	it('adds and removes repositories', () => {
+		const added = addRepository(
+			main,
+			'offsite',
+			'rest:https://b.dev/',
+			{ retention, pruneSchedule: 'Sat 03:00' },
+			{ RESTIC_REST_USERNAME: 'u' }
+		);
+		const parsed = parse(added);
+		expect(parsed.offsite).toMatchObject({
+			repository: 'rest:https://b.dev/',
+			'password-file': 'password-offsite',
+			initialize: true,
+			env: { RESTIC_REST_USERNAME: 'u' },
+			retention: { 'keep-daily': 7 }
+		});
+		expect(parsed['prune@offsite']).toMatchObject({
+			inherit: 'offsite',
+			prune: { schedule: 'Sat 03:00' }
+		});
+		expect(readRepositories(added).map((r) => r.name)).toEqual(['default', 'offsite']);
+		expect(() => addRepository(added, 'offsite', '/x', { retention, pruneSchedule: '' })).toThrow(
+			/already/
+		);
+
+		const removed = parse(removeRepository(added, 'offsite'));
+		expect(removed.offsite).toBeUndefined();
+		expect(removed['prune@offsite']).toBeUndefined();
+		expect(removed.prune).toBeDefined();
+		expect(() => removeRepository(added, 'default')).toThrow();
+	});
+
+	it('validates repository names', () => {
+		expect(repositoryNameProblem('offsite', ['default'])).toBeNull();
+		expect(repositoryNameProblem('default', ['default'])).toMatch(/already/);
+		expect(repositoryNameProblem('Off-site', [])).toMatch(/lowercase/);
+		expect(repositoryNameProblem('prune', [])).toMatch(/reserved/);
+		expect(repositoryNameProblem('project2', [])).toMatch(/reserved/);
+	});
+
+	it('mounts the folder of a local repository in the override file', () => {
+		const mounted = repositoryMount('', '/mnt/usb', true);
+		expect(parse(mounted)).toEqual({ services: { restic: { volumes: ['/mnt/usb:/mnt/usb'] } } });
+		expect(repositoryMount(mounted, '/mnt/usb', true)).toBe(mounted);
+		expect(repositoryMount(mounted, '/mnt/usb', false)).toBe('');
+		const other = 'services:\n  restic:\n    environment:\n      A: b\n';
+		expect(parse(repositoryMount(repositoryMount(other, '/m', true), '/m', false))).toEqual(
+			parse(other)
+		);
 	});
 
 	it('rejects a file without a default profile', () => {
-		expect(() => readMainProfiles('version: "1"\n')).toThrow(/default/);
+		expect(() => readRepositories('version: "1"\n')).toThrow(/default/);
 	});
 });

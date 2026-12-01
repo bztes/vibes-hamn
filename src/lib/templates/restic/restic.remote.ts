@@ -9,21 +9,27 @@ import {
 	backupProject,
 	checkProjectExclude,
 	forgetSnapshot,
-	listSnapshots,
+	projectSnapshots,
 	readProjectBackup,
 	removeProjectHooks,
 	restoreProject,
 	saveProjectBackup,
 	saveProjectHooks,
 	maintainRepository,
-	readRepository,
-	saveRepository
+	readRepositoriesInfo,
+	saveRepository,
+	addProjectRepository,
+	removeProjectRepository,
+	errorMessage
 } from './restic.server';
+import { REPOSITORY_NAME } from './restic';
 import { PHASES } from './hooks';
 import { PRESETS } from './presets';
 
 const projectName = v.pipe(v.string(), v.regex(NAME_RE, 'Invalid project name'));
 const keep = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
+/** a profile of profiles.yaml (checked against the file on the server) */
+const repositoryName = v.pipe(v.string(), v.regex(REPOSITORY_NAME, 'Invalid repository'));
 const lines = v.array(v.pipe(v.string(), v.trim(), v.nonEmpty()));
 
 export const getBackup = query(projectName, async (name) => {
@@ -34,9 +40,9 @@ export const getBackup = query(projectName, async (name) => {
 export const getSnapshots = query(projectName, async (name) => {
 	requireUser();
 	try {
-		return { snapshots: await listSnapshots(name), error: null };
+		return { repositories: await projectSnapshots(name), error: null };
 	} catch (e) {
-		return { snapshots: [], error: e instanceof Error ? e.message : String(e) };
+		return { repositories: [], error: errorMessage(e) };
 	}
 });
 
@@ -56,7 +62,8 @@ export const saveBackup = command(
 				schedule: v.pipe(v.string(), v.trim(), v.regex(/^[^\n"]*$/, 'Invalid schedule')),
 				exclude: lines,
 				excludeVolumes: lines,
-				beforeUpdate: v.boolean()
+				beforeUpdate: v.boolean(),
+				repositories: v.pipe(v.array(repositoryName), v.minLength(1, 'Choose a repository'))
 			})
 		)
 	}),
@@ -84,10 +91,15 @@ export const backupNow = command(projectName, async (name) => {
 const snapshotId = v.pipe(v.string(), v.regex(/^[0-9a-f]{8,64}$/, 'Invalid snapshot id'));
 
 export const deleteSnapshot = command(
-	v.object({ name: projectName, snapshot: snapshotId, prune: v.boolean() }),
-	async ({ name, snapshot, prune }) => {
+	v.object({
+		name: projectName,
+		repository: repositoryName,
+		snapshot: snapshotId,
+		prune: v.boolean()
+	}),
+	async ({ name, repository, snapshot, prune }) => {
 		const me = requireUserCommand();
-		const job = await forgetSnapshot(name, snapshot, prune, me.username);
+		const job = await forgetSnapshot(name, repository, snapshot, prune, me.username);
 		return { jobId: job.id };
 	}
 );
@@ -95,6 +107,7 @@ export const deleteSnapshot = command(
 export const restoreSnapshot = command(
 	v.object({
 		name: projectName,
+		repository: repositoryName,
 		snapshot: snapshotId,
 		files: v.boolean(),
 		volumes: v.array(v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/))),
@@ -175,38 +188,86 @@ export const removeHooks = command(
 // ---------------------------------------------------------------------------
 // the repository (restic project)
 
-export const getRepository = query(projectName, async (name) => {
+export const getRepositories = query(projectName, async (name) => {
 	requireUser();
-	return readRepository(name);
+	return readRepositoriesInfo(name);
 });
 
+const repositorySettings = {
+	retention: v.nullable(v.object({ keepDaily: keep, keepWeekly: keep, keepMonthly: keep })),
+	pruneSchedule: v.pipe(v.string(), v.trim(), v.regex(/^[^\n"]*$/, 'Invalid schedule'))
+};
+
+/** Refreshes the repositories and logs a change. */
+async function repositoriesChange(
+	name: string,
+	change: Promise<{ changed: boolean; error: string | null }>,
+	message: string
+) {
+	const { changed, error } = await change;
+	void getRepositories(name).refresh();
+	if (changed) {
+		void getFiles(name).refresh();
+		await logActivity({ project: name, type: 'edit', message });
+	}
+	return { error };
+}
+
 export const saveRepositorySettings = command(
+	v.object({ name: projectName, repository: repositoryName, ...repositorySettings }),
+	async ({ name, repository, ...settings }) => {
+		const me = requireUserCommand();
+		return repositoriesChange(
+			name,
+			saveRepository(name, repository, settings),
+			`Repository ${repository} edited by ${me.username}`
+		);
+	}
+);
+
+export const addRepositoryTo = command(
 	v.object({
 		name: projectName,
-		retention: v.nullable(v.object({ keepDaily: keep, keepWeekly: keep, keepMonthly: keep })),
-		pruneSchedule: v.pipe(v.string(), v.trim(), v.regex(/^[^\n"]*$/, 'Invalid schedule'))
+		repository: v.object({
+			name: v.pipe(v.string(), v.trim()),
+			repository: v.pipe(v.string(), v.trim()),
+			password: v.pipe(v.string(), v.trim(), v.nonEmpty('Enter a repository password')),
+			restUser: v.optional(v.pipe(v.string(), v.trim()), ''),
+			restPassword: v.optional(v.string(), ''),
+			...repositorySettings
+		})
 	}),
-	async ({ name, ...settings }) => {
+	async ({ name, repository }) => {
 		const me = requireUserCommand();
-		const { changed, error } = await saveRepository(name, settings);
-		void getRepository(name).refresh();
-		if (changed) {
-			void getFiles(name).refresh();
-			await logActivity({
-				project: name,
-				type: 'edit',
-				message: `Repository settings edited by ${me.username}`
-			});
-		}
-		return { error };
+		return repositoriesChange(
+			name,
+			addProjectRepository(name, repository),
+			`Repository ${repository.name} added by ${me.username}`
+		);
+	}
+);
+
+export const removeRepositoryFrom = command(
+	v.object({ name: projectName, repository: repositoryName }),
+	async ({ name, repository }) => {
+		const me = requireUserCommand();
+		return repositoriesChange(
+			name,
+			removeProjectRepository(name, repository),
+			`Repository ${repository} removed by ${me.username}`
+		);
 	}
 );
 
 export const repositoryMaintenance = command(
-	v.object({ name: projectName, kind: v.picklist(['unlock', 'unlock-all', 'check', 'prune']) }),
-	async ({ name, kind }) => {
+	v.object({
+		name: projectName,
+		repository: repositoryName,
+		kind: v.picklist(['unlock', 'unlock-all', 'check', 'prune'])
+	}),
+	async ({ name, repository, kind }) => {
 		const me = requireUserCommand();
-		const job = await maintainRepository(name, kind, me.username);
+		const job = await maintainRepository(name, repository, kind, me.username);
 		return { jobId: job.id };
 	}
 );

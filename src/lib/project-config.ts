@@ -1,4 +1,4 @@
-import { isMap, parseDocument, YAMLMap, type Document } from 'yaml';
+import { isMap, parseDocument, type Document } from 'yaml';
 
 /**
  * The app never changes the compose file of a project:
@@ -71,7 +71,7 @@ export function setSection(config: ProjectConfig, id: string, value: Json | null
 export function parseYamlMap(source: string, what = 'The compose file') {
 	const doc = parseDocument(source);
 	if (doc.errors.length) throw new Error(doc.errors[0].message);
-	if (doc.contents === null) doc.contents = new YAMLMap() as never;
+	if (doc.contents === null) doc.contents = doc.createNode({}) as never;
 	if (!isMap(doc.contents)) throw new Error(`${what} is not a YAML map`);
 	return doc;
 }

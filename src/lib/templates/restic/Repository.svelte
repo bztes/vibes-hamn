@@ -1,66 +1,90 @@
 <script lang="ts">
-	import {
-		CircleAlert,
-		CircleCheck,
-		CirclePause,
-		Eraser,
-		LockOpen,
-		ShieldCheck
-	} from '@lucide/svelte';
-	import { getRepository, repositoryMaintenance } from './restic.remote';
+	import { CircleAlert, CirclePause, Plus } from '@lucide/svelte';
+	import { addRepositoryTo, getRepositories } from './restic.remote';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
-	import Card from '#lib/components/ui/Card.svelte';
+	import Dialog from '#lib/components/ui/Dialog.svelte';
 	import ErrorOutput from '#lib/components/ui/ErrorOutput.svelte';
-	import { openJob } from '#lib/components/app/jobs.svelte.js';
-	import { confirm } from '#lib/components/ui/confirm.svelte.js';
+	import Field from '#lib/components/ui/Field.svelte';
+	import Input from '#lib/components/ui/Input.svelte';
 	import { toast } from '#lib/components/ui/toast.svelte.js';
-	import { parseRepository } from './restic';
-	import RepositoryForm from './RepositoryForm.svelte';
+	import type { ResticValues } from './index';
+	import {
+		DEFAULT_PRUNE_SCHEDULE,
+		DEFAULT_RETENTION,
+		passwordFile,
+		repositoryNameProblem
+	} from './restic';
+	import Form from './Form.svelte';
+	import RepositoryCard from './RepositoryCard.svelte';
 
 	let { name }: { name: string } = $props();
 
-	const repo = $derived(await getRepository(name));
-	const restic = $derived(repo.restic);
-	const info = $derived(parseRepository(repo.repository));
+	const data = $derived(await getRepositories(name));
+	const restic = $derived(data.restic);
 	const ready = $derived(restic.state === 'ready');
-	const settings = $derived({ retention: repo.retention, pruneSchedule: repo.pruneSchedule });
-	// re-mount the form whenever the stored settings change
-	const key = $derived(JSON.stringify(settings));
 
-	type Kind = 'unlock' | 'unlock-all' | 'check' | 'prune';
-	let running = $state<Kind | null>(null);
+	// add a repository
+	const blank = (): ResticValues => ({
+		repository: '',
+		restUser: '',
+		restPassword: '',
+		password: '',
+		...DEFAULT_RETENTION,
+		appendOnly: false
+	});
+	let open = $state(false);
+	let repoName = $state('');
+	let values = $state(blank());
+	let adding = $state(false);
+	let problem = $state<string | null>(null);
 
-	async function start(kind: Kind) {
-		running = kind;
+	const nameProblem = $derived(
+		repoName
+			? repositoryNameProblem(
+					repoName,
+					data.repositories.map((r) => r.name)
+				)
+			: null
+	);
+
+	function openAdd() {
+		repoName = '';
+		values = blank();
+		problem = null;
+		open = true;
+	}
+
+	async function add() {
+		adding = true;
+		problem = null;
 		try {
-			openJob((await repositoryMaintenance({ name, kind })).jobId);
+			const { appendOnly, keepDaily, keepWeekly, keepMonthly, ...rest } = values;
+			const res = await addRepositoryTo({
+				name,
+				repository: {
+					...rest,
+					name: repoName,
+					retention: appendOnly
+						? null
+						: {
+								keepDaily: Number(keepDaily) || 0,
+								keepWeekly: Number(keepWeekly) || 0,
+								keepMonthly: Number(keepMonthly) || 0
+							},
+					pruneSchedule: appendOnly ? '' : DEFAULT_PRUNE_SCHEDULE
+				}
+			});
+			if (res.error) problem = res.error;
+			else {
+				open = false;
+				toast.success(`Repository ${repoName} added`);
+			}
 		} catch (e) {
-			toast.error('Could not start the job', e);
+			toast.error('Could not add the repository', e);
 		} finally {
-			running = null;
+			adding = false;
 		}
-	}
-
-	async function unlock() {
-		const ok = await confirm({
-			title: 'Remove stale locks?',
-			description:
-				'A crashed backup, prune or restore can leave a lock behind that blocks the repository for every project. Only stale locks are removed: older than 30 minutes or of a process that no longer runs.',
-			confirmLabel: 'Unlock',
-			checkbox: 'Remove all locks — only when no backup or prune is running'
-		});
-		if (ok) await start(ok.checked ? 'unlock-all' : 'unlock');
-	}
-
-	async function prune() {
-		const ok = await confirm({
-			title: 'Prune the repository now?',
-			description:
-				'Removes the data of forgotten snapshots. Can take a while, backups wait until it is done.',
-			confirmLabel: 'Prune'
-		});
-		if (ok) await start('prune');
 	}
 </script>
 
@@ -83,86 +107,62 @@
 		</Alert>
 	{/if}
 
-	{#if repo.parseError}
+	{#if data.parseError}
 		<Alert tone="danger" icon={CircleAlert} title="profiles.yaml could not be read">
-			{repo.parseError}. Fix it in the
+			{data.parseError}. Fix it in the
 			<a href="/projects/{name}/files" class="text-link hover:underline">Files tab</a>.
 		</Alert>
 	{:else}
-		<Card title="Repository" description="Where the backups of all projects are stored.">
-			<div class="grid gap-3 text-sm">
-				{#if info}
-					<p class="flex items-start gap-1.5 text-zinc-600 dark:text-zinc-400">
-						<CircleCheck class="mt-0.5 size-4 shrink-0 text-emerald-500" />
-						<span>
-							<span class="font-medium text-zinc-700 dark:text-zinc-300">{info.label}</span>
-							<code class="font-mono text-xs break-all">{info.location}</code>
-						</span>
-					</p>
-				{:else}
-					<p class="text-zinc-500">No repository in conf/profiles.yaml.</p>
-				{/if}
-				<p class="text-xs text-zinc-500">
-					The repository and its password (<code class="font-mono">conf/password</code>) are set
-					when the repository is created. To move it, edit
-					<code class="font-mono">conf/profiles.yaml</code> in the
-					<a href="/projects/{name}/files" class="text-link hover:underline">Files tab</a> — a
-					folder on this host also has to be mounted in compose.yaml. Credentials of remote
-					repositories go into <code class="font-mono">.env</code>.
-				</p>
-			</div>
-		</Card>
-
-		{#key key}
-			<RepositoryForm {name} {settings} />
-		{/key}
-	{/if}
-
-	<Card title="Maintenance" description="Runs on the whole repository, for all projects.">
-		<div class="grid gap-4">
-			<div class="flex flex-wrap items-center justify-between gap-3">
-				<div class="grid gap-0.5">
-					<p class="text-sm font-medium text-zinc-800 dark:text-zinc-200">Check</p>
-					<p class="text-xs text-zinc-500">Verifies the structure of the repository.</p>
-				</div>
-				<Button
-					size="sm"
-					onclick={() => start('check')}
-					loading={running === 'check'}
-					disabled={!ready || !!running}><ShieldCheck /> Check</Button
-				>
-			</div>
-			{#if repo.retention}
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<div class="grid gap-0.5">
-						<p class="text-sm font-medium text-zinc-800 dark:text-zinc-200">Prune</p>
-						<p class="text-xs text-zinc-500">
-							Frees the space of forgotten snapshots now instead of on schedule.
-						</p>
-					</div>
-					<Button
-						size="sm"
-						onclick={prune}
-						loading={running === 'prune'}
-						disabled={!ready || !!running}><Eraser /> Prune now</Button
-					>
-				</div>
-			{/if}
-			<div class="flex flex-wrap items-center justify-between gap-3">
-				<div class="grid gap-0.5">
-					<p class="text-sm font-medium text-zinc-800 dark:text-zinc-200">Remove stale locks</p>
-					<p class="text-xs text-zinc-500">
-						After a crash, a leftover lock makes backups wait or fail with "repository is already
-						locked".
-					</p>
-				</div>
-				<Button
-					size="sm"
-					onclick={unlock}
-					loading={running?.startsWith('unlock')}
-					disabled={!ready || !!running}><LockOpen /> Unlock</Button
-				>
-			</div>
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<p class="max-w-prose text-sm text-zinc-500">
+				Each project chooses the repositories it is backed up to in its Backups tab. The
+				repositories are profiles in <code class="font-mono text-xs">conf/profiles.yaml</code>.
+			</p>
+			<Button size="sm" variant="primary" onclick={openAdd}><Plus /> Add repository</Button>
 		</div>
-	</Card>
+		{#each data.repositories as repo (repo.name)}
+			<RepositoryCard {name} {repo} {ready} />
+		{/each}
+		<p class="text-xs text-zinc-500">
+			A repository's location and password are fixed once it has snapshots. To move one, edit
+			<code class="font-mono">conf/profiles.yaml</code> in the
+			<a href="/projects/{name}/files" class="text-link hover:underline">Files tab</a>. Credentials
+			of S3, B2 and other remote repositories go into <code class="font-mono">.env</code>, or into
+			the
+			<code class="font-mono">env</code> of a profile.
+		</p>
+	{/if}
 </div>
+
+<Dialog bind:open title="Add repository" size="lg">
+	<div class="grid gap-5">
+		<Field label="Name" hint="e.g. offsite — lowercase letters and digits" for="repo-name">
+			<Input
+				id="repo-name"
+				bind:value={repoName}
+				placeholder="offsite"
+				aria-invalid={!!nameProblem}
+				spellcheck={false}
+				autocomplete="off"
+				mono
+			/>
+			{#if nameProblem}
+				<p class="text-xs text-red-600 dark:text-red-400">{nameProblem}</p>
+			{/if}
+		</Field>
+		<Form bind:values intro={false} passwordFile={passwordFile(repoName || 'name')} />
+		{#if problem}
+			<ErrorOutput text={problem} />
+		{/if}
+	</div>
+	{#snippet footer()}
+		<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+		<Button
+			variant="primary"
+			onclick={add}
+			loading={adding}
+			disabled={adding || !repoName || !!nameProblem || !values.password.trim()}
+			><Plus /> Add</Button
+		>
+	{/snippet}
+</Dialog>

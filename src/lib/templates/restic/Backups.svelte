@@ -61,6 +61,7 @@
 				settings={backup.settings}
 				volumes={backup.volumes}
 				dir={backup.dir}
+				repositories={backup.repositories}
 				folderOnly={backup.isRestic}
 			/>
 		{/key}

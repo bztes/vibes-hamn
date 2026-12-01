@@ -8,6 +8,7 @@
 	import Field from '#lib/components/ui/Field.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
+	import TagInput from '#lib/components/ui/TagInput.svelte';
 	import CodeEditor, { type LineNote } from '#lib/components/ui/CodeEditor.svelte';
 	import StaleDraft from '#lib/components/app/StaleDraft.svelte';
 	import { draftKey, useDraft, type Draft } from '#lib/components/app/drafts.svelte.js';
@@ -19,12 +20,15 @@
 		settings,
 		volumes,
 		dir,
+		repositories,
 		folderOnly = false
 	}: {
 		name: string;
 		settings: ResticSettings | null;
 		volumes: string[];
 		dir: string;
+		/** the repositories of the restic project, `default` first */
+		repositories: string[];
 		/** only the project folder is backed up (the restic project) */
 		folderOnly?: boolean;
 	} = $props();
@@ -40,7 +44,8 @@
 		schedule: initial.schedule,
 		beforeUpdate: initial.beforeUpdate,
 		exclude: initial.exclude.join('\n'),
-		included: Object.fromEntries(allVolumes.map((v) => [v, !initial.excludeVolumes.includes(v)]))
+		included: Object.fromEntries(allVolumes.map((v) => [v, !initial.excludeVolumes.includes(v)])),
+		repositories: [...initial.repositories]
 	});
 	// svelte-ignore state_referenced_locally
 	const stored = JSON.stringify(settings);
@@ -105,10 +110,14 @@
 					schedule: form.schedule.trim(),
 					exclude: patterns,
 					excludeVolumes: allVolumes.filter((v) => !form.included[v]),
-					beforeUpdate: form.beforeUpdate
+					beforeUpdate: form.beforeUpdate,
+					// the first one runs the schedule
+					repositories: form.repositories
 				}
 			: null
 	);
+	const missing = (repo: string) =>
+		repositories.includes(repo) ? undefined : 'This repository does not exist';
 	const dirty = $derived(JSON.stringify(draft) !== stored);
 
 	async function save() {
@@ -143,22 +152,35 @@
 		/>
 
 		{#if form.enabled}
-			<div class="grid gap-5 md:grid-cols-2">
+			<Field
+				label="Schedule"
+				hint="resticprofile syntax, e.g. daily, hourly, *-*-* 03:00 or Mon..Fri 22:30. Empty = manual backups only."
+				for="restic-schedule"
+			>
+				<Input id="restic-schedule" bind:value={form.schedule} placeholder="daily" mono />
+			</Field>
+			<Switch
+				bind:checked={form.beforeUpdate}
+				label="Back up before updates"
+				description="Also before auto updates. The update is cancelled when the backup fails."
+			/>
+
+			{#if repositories.length > 1 || form.repositories.some(missing)}
 				<Field
-					label="Schedule"
-					hint="resticprofile syntax, e.g. daily, hourly, *-*-* 03:00 or Mon..Fri 22:30. Empty = manual backups only."
-					for="restic-schedule"
+					label="Repositories"
+					hint="Backed up to each, in this order. The first one runs the schedule, the hooks run once."
+					for="restic-repositories"
 				>
-					<Input id="restic-schedule" bind:value={form.schedule} placeholder="daily" mono />
-				</Field>
-				<div class="md:pt-7">
-					<Switch
-						bind:checked={form.beforeUpdate}
-						label="Back up before updates"
-						description="Also before auto updates. The update is cancelled when the backup fails."
+					<TagInput
+						id="restic-repositories"
+						bind:value={form.repositories}
+						options={repositories}
+						problem={missing}
+						placeholder="Add a repository"
+						mono
 					/>
-				</div>
-			</div>
+				</Field>
+			{/if}
 
 			<Field
 				label="Exclude"
@@ -211,8 +233,11 @@
 		{/if}
 
 		<div class="flex justify-end border-t border-zinc-100 pt-4 dark:border-zinc-800/60">
-			<Button variant="primary" onclick={save} loading={saving} disabled={!dirty || saving}
-				><Save /> Save</Button
+			<Button
+				variant="primary"
+				onclick={save}
+				loading={saving}
+				disabled={!dirty || saving || draft?.repositories.length === 0}><Save /> Save</Button
 			>
 		</div>
 	</div>

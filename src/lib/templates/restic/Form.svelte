@@ -5,9 +5,23 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
 	import type { ResticValues } from './index';
-	import { parseRepository } from './restic';
+	import {
+		DEFAULT_REPOSITORY,
+		parseRepository,
+		passwordFile as defaultPasswordFile
+	} from './restic';
 
-	let { values = $bindable() }: { values: ResticValues } = $props();
+	let {
+		values = $bindable(),
+		intro = true,
+		passwordFile = defaultPasswordFile(DEFAULT_REPOSITORY)
+	}: {
+		values: ResticValues;
+		/** where the password is stored, in conf/ */
+		passwordFile?: string;
+		/** explains the restic project (off when adding a repository to it) */
+		intro?: boolean;
+	} = $props();
 
 	const info = $derived(parseRepository(values.repository));
 	const rest = $derived(info?.backend === 'rest');
@@ -102,7 +116,7 @@
 		</div>
 	{/if}
 
-	<p class="text-sm text-zinc-500">
+	<p class="text-sm text-zinc-500" hidden={!intro}>
 		Runs resticprofile on a schedule. Every project gets a
 		<span class="font-medium text-zinc-700 dark:text-zinc-300">Backups</span> tab to back up its
 		folder and volumes. Hamn writes the profiles to
@@ -113,7 +127,7 @@
 	</p>
 
 	<Alert size="sm">
-		Keep a copy of the password (<code class="font-mono text-xs">conf/password</code>) somewhere
-		else. Without it the backups can't be restored.
+		Keep a copy of the password (<code class="font-mono text-xs">conf/{passwordFile}</code>)
+		somewhere else. Without it the backups can't be restored.
 	</Alert>
 </div>

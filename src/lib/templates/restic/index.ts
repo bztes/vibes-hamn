@@ -3,6 +3,7 @@ import type { Template } from '../types';
 import Form from './Form.svelte';
 import Backups from './Backups.svelte';
 import Repository from './Repository.svelte';
+import { DEFAULT_RETENTION } from './restic';
 
 export interface ResticValues {
 	/** folder on this host or restic repository string */
@@ -32,9 +33,7 @@ const restic: Template<ResticValues> = {
 		restUser: '',
 		restPassword: '',
 		password: '',
-		keepDaily: 7,
-		keepWeekly: 4,
-		keepMonthly: 6,
+		...DEFAULT_RETENTION,
 		appendOnly: false
 	}),
 	form: Form,

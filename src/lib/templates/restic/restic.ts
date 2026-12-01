@@ -1,4 +1,4 @@
-import { isMap, parseDocument, stringify } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument, stringify } from 'yaml';
 import { DUMPS_DIR, hookCommand, phaseScripts, type Hooks, type Phase } from './hooks';
 
 /**
@@ -24,14 +24,23 @@ export interface ResticSettings {
 	excludeVolumes: string[];
 	/** back up before every update */
 	beforeUpdate: boolean;
+	/**
+	 * repositories (profiles of profiles.yaml) the project is backed up to, in the order of the
+	 * backups. The first one runs the schedule and the hooks, the others follow it.
+	 */
+	repositories: string[];
 }
 
 export const DEFAULT_SETTINGS: ResticSettings = {
 	schedule: 'daily',
 	exclude: [],
 	excludeVolumes: [],
-	beforeUpdate: true
+	beforeUpdate: true,
+	repositories: ['default']
 };
+
+/** the repository of the restic project when it was created */
+export const DEFAULT_REPOSITORY = 'default';
 
 /** where the restic container sees the docker volumes */
 export const VOLUMES_DIR = '/volumes';
@@ -41,7 +50,7 @@ export const CONFIG_DIR = '/resticprofile';
 const SCHEDULE_LOG = '/proc/1/fd/1';
 const LOCK_WAIT = '2h';
 
-import type { Json } from '#lib/project-config.js';
+import { overrideString, parseYamlMap, type Json } from '#lib/project-config.js';
 
 const strings = (value: unknown) =>
 	(Array.isArray(value) ? value : typeof value === 'string' ? [value] : [])
@@ -52,11 +61,13 @@ const strings = (value: unknown) =>
 /** The backup settings from the restic section of `compose.meta.json`, `null` = not backed up. */
 export function readRestic(section: Json | null): ResticSettings | null {
 	if (!section) return null;
+	const repositories = [...new Set(strings(section.repositories))];
 	return {
 		schedule: typeof section.schedule === 'string' ? section.schedule.trim() : '',
 		exclude: strings(section.exclude),
 		excludeVolumes: strings(section['exclude-volumes']),
-		beforeUpdate: section['before-update'] === true
+		beforeUpdate: section['before-update'] === true,
+		repositories: repositories.length ? repositories : [DEFAULT_REPOSITORY]
 	};
 }
 
@@ -68,12 +79,44 @@ export function resticSection(settings: ResticSettings | null): Json | null {
 	if (settings.exclude.length) section.exclude = settings.exclude;
 	if (settings.excludeVolumes.length) section['exclude-volumes'] = settings.excludeVolumes;
 	if (settings.beforeUpdate) section['before-update'] = true;
+	// only the default repository: nothing stored, like before there were several
+	const repos = settings.repositories;
+	if (!(repos.length === 1 && repos[0] === DEFAULT_REPOSITORY)) section.repositories = repos;
 	return section;
 }
 
 /** Profile name of a project. Prefixed, so projects can't clash with reserved keys like `global`. */
-export function profileName(project: string) {
+function profileName(project: string) {
 	return `project-${project}`;
+}
+
+/** Profile of a project for one repository. The default repository keeps the plain name. */
+export function projectProfile(project: string, repository: string) {
+	const name = profileName(project);
+	return repository === DEFAULT_REPOSITORY ? name : `${name}@${repository}`;
+}
+
+/** Profile that prunes a repository on a schedule. */
+export function pruneProfile(repository: string) {
+	return repository === DEFAULT_REPOSITORY ? 'prune' : `prune@${repository}`;
+}
+
+/** Password file of a repository (in `conf/`). */
+export function passwordFile(repository: string) {
+	return repository === DEFAULT_REPOSITORY ? 'password' : `password-${repository}`;
+}
+
+/** name of an added repository: part of profile and file names */
+export const REPOSITORY_NAME = /^[a-z][a-z0-9]{0,29}$/;
+const RESERVED_NAMES = new Set(['global', 'groups', 'includes', 'version', 'profiles', 'prune']);
+
+export function repositoryNameProblem(name: string, existing: string[]) {
+	if (!REPOSITORY_NAME.test(name)) {
+		return 'Use lowercase letters and digits, starting with a letter (e.g. offsite)';
+	}
+	if (RESERVED_NAMES.has(name) || name.startsWith('project')) return `${name} is reserved`;
+	if (existing.includes(name)) return `There is already a repository ${name}`;
+	return null;
 }
 
 export function projectTag(project: string) {
@@ -188,6 +231,8 @@ export interface ProfileSource {
 	volumes: string[];
 	settings: ResticSettings;
 	hooks: Hooks;
+	/** the repositories of the settings that exist, the first one runs the schedule */
+	repositories: string[];
 }
 
 /** unfinished dumps of the hooks */
@@ -207,17 +252,34 @@ function backupSources(source: ProfileSource) {
 	return [source.dir, ...source.volumes.filter((v) => !skip.has(v)).map(volumePath)];
 }
 
-/** `conf/projects.yaml`: one profile per backed up project. */
+/**
+ * `conf/projects.yaml`: one profile per backed up project and repository. The profile
+ * of the first repository has the schedule and the hooks; after its backup it runs
+ * the backups to the other repositories, so the dumps of the hooks are made once.
+ */
 export function projectProfiles(sources: ProfileSource[]) {
 	const config: Json = { version: '1', global: { scheduler: 'crond' } };
 	for (const s of [...sources].sort((a, b) => a.project.localeCompare(b.project))) {
+		const [primary, ...others] = s.repositories;
+		if (!primary) continue;
 		const tag = [projectTag(s.project)];
-		const backup: Json = { source: backupSources(s) };
-		backup.exclude = resolveExclude(s.dir, [...s.settings.exclude, ...DUMP_EXCLUDES]);
-		backup.tag = tag;
+		const backupOf = (): Json => ({
+			source: backupSources(s),
+			exclude: resolveExclude(s.dir, [...s.settings.exclude, ...DUMP_EXCLUDES]),
+			tag
+		});
+		// by tag, not by path: excluding a volume must not orphan the older snapshots
+		const retention = () => ({ path: false, tag, 'group-by': 'tags' });
+
+		const backup = backupOf();
+		const chained = others.map(
+			(r) =>
+				`resticprofile --no-ansi --lock-wait ${LOCK_WAIT} -c ${CONFIG_DIR}/profiles.yaml -n ${projectProfile(s.project, r)} backup`
+		);
+		const after = [...chained, ...(runHooks(s, 'post-backup') ?? [])];
 		const hooks = {
 			'run-before': runHooks(s, 'pre-backup'),
-			'run-after': runHooks(s, 'post-backup'),
+			'run-after': after.length ? after : undefined,
 			'run-after-fail': runHooks(s, 'backup-failed')
 		};
 		for (const [key, value] of Object.entries(hooks)) if (value) backup[key] = value;
@@ -227,12 +289,18 @@ export function projectProfiles(sources: ProfileSource[]) {
 			backup['schedule-lock-wait'] = LOCK_WAIT;
 			backup['schedule-log'] = SCHEDULE_LOG;
 		}
-		config[profileName(s.project)] = {
-			inherit: 'default',
+		config[projectProfile(s.project, primary)] = {
+			inherit: primary,
 			backup,
-			// by tag, not by path: excluding a volume must not orphan the older snapshots
-			retention: { path: false, tag, 'group-by': 'tags' }
+			retention: retention()
 		};
+		for (const r of others) {
+			config[projectProfile(s.project, r)] = {
+				inherit: r,
+				backup: backupOf(),
+				retention: retention()
+			};
+		}
 	}
 	return (
 		'# Generated by Hamn from the backup settings of the projects (restic in compose.meta.json).\n' +
@@ -246,6 +314,8 @@ export interface Retention {
 	keepWeekly: number;
 	keepMonthly: number;
 }
+
+export const DEFAULT_RETENTION: Retention = { keepDaily: 7, keepWeekly: 4, keepMonthly: 6 };
 
 /**
  * `conf/profiles.yaml`: the user's part of the configuration.
@@ -263,7 +333,7 @@ includes:
 
 default:
   repository: ${JSON.stringify(repository)}
-  password-file: password
+  password-file: ${passwordFile(DEFAULT_REPOSITORY)}
   initialize: true
 `;
 	if (!retention) {
@@ -290,7 +360,7 @@ prune:
 `;
 }
 
-/** The settings of `profiles.yaml` the Restic tab edits. */
+/** The settings of a repository in `profiles.yaml` the Restic tab edits. */
 export interface RepositorySettings {
 	/** `null` = append-only repository: no retention and no prune */
 	retention: Retention | null;
@@ -298,25 +368,33 @@ export interface RepositorySettings {
 	pruneSchedule: string;
 }
 
+export interface RepositoryConfig extends RepositorySettings {
+	/** profile name, `default` for the one created with the restic project */
+	name: string;
+	repository: string;
+}
+
 export const DEFAULT_PRUNE_SCHEDULE = 'Sun 04:00';
 
 function profilesDocument(text: string) {
 	const doc = parseDocument(text);
 	if (doc.errors.length) throw new Error(`profiles.yaml is invalid: ${doc.errors[0].message}`);
-	if (!isMap(doc.get('default'))) throw new Error('profiles.yaml has no "default" profile');
+	if (!isMap(doc.contents)) throw new Error('profiles.yaml is empty');
+	if (!isMap(doc.get(DEFAULT_REPOSITORY))) {
+		throw new Error(`profiles.yaml has no "${DEFAULT_REPOSITORY}" profile`);
+	}
 	return doc;
 }
 
 const keepValue = (value: unknown) =>
 	typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
 
-/** Repository and editable settings of `conf/profiles.yaml`. */
-export function readMainProfiles(text: string): RepositorySettings & { repository: string } {
-	const doc = profilesDocument(text);
-	const repository = doc.getIn(['default', 'repository']);
-	const retention = doc.getIn(['default', 'retention']);
-	const schedule = doc.getIn(['prune', 'prune', 'schedule']);
+function readRepository(doc: ReturnType<typeof profilesDocument>, name: string): RepositoryConfig {
+	const repository = doc.getIn([name, 'repository']);
+	const retention = doc.getIn([name, 'retention']);
+	const schedule = doc.getIn([pruneProfile(name), 'prune', 'schedule']);
 	return {
+		name,
 		repository: typeof repository === 'string' ? repository : '',
 		retention: isMap(retention)
 			? {
@@ -330,36 +408,131 @@ export function readMainProfiles(text: string): RepositorySettings & { repositor
 }
 
 /**
- * Applies the settings to `conf/profiles.yaml`. Comments and other keys (e.g. a
- * hand-written `keep-last`) are kept.
+ * The repositories of `conf/profiles.yaml`: the profiles with a `repository`,
+ * `default` first. Profiles of projects and prune profiles are skipped.
  */
-export function updateMainProfiles(text: string, settings: RepositorySettings) {
+export function readRepositories(text: string): RepositoryConfig[] {
 	const doc = profilesDocument(text);
+	return repositoryNamesOf(doc).map((name) => readRepository(doc, name));
+}
+
+function repositoryNamesOf(doc: ReturnType<typeof profilesDocument>) {
+	const names: string[] = [];
+	for (const item of (doc.contents as { items: { key: unknown; value: unknown }[] }).items) {
+		const key = isScalar(item.key) ? item.key.value : item.key;
+		// generated profiles: project-<name>[@<repo>], prune[@<repo>]
+		if (
+			typeof key !== 'string' ||
+			key.startsWith('project-') ||
+			key === 'prune' ||
+			key.includes('@')
+		) {
+			continue;
+		}
+		if (isMap(item.value) && item.value.has('repository')) names.push(key);
+	}
+	return [DEFAULT_REPOSITORY, ...names.filter((n) => n !== DEFAULT_REPOSITORY)];
+}
+
+function applySettings(
+	doc: ReturnType<typeof profilesDocument>,
+	name: string,
+	settings: RepositorySettings
+) {
 	const { retention, pruneSchedule } = settings;
+	const prune = pruneProfile(name);
 	if (!retention) {
-		doc.deleteIn(['default', 'retention']);
-		doc.delete('prune');
-		return doc.toString();
+		doc.deleteIn([name, 'retention']);
+		doc.delete(prune);
+		return;
 	}
-	doc.setIn(['default', 'retention', 'after-backup'], true);
-	doc.setIn(['default', 'retention', 'keep-daily'], retention.keepDaily);
-	doc.setIn(['default', 'retention', 'keep-weekly'], retention.keepWeekly);
-	doc.setIn(['default', 'retention', 'keep-monthly'], retention.keepMonthly);
+	doc.setIn([name, 'retention', 'after-backup'], true);
+	doc.setIn([name, 'retention', 'keep-daily'], retention.keepDaily);
+	doc.setIn([name, 'retention', 'keep-weekly'], retention.keepWeekly);
+	doc.setIn([name, 'retention', 'keep-monthly'], retention.keepMonthly);
 	if (!pruneSchedule) {
-		doc.delete('prune');
-		return doc.toString();
+		doc.delete(prune);
+		return;
 	}
-	if (!doc.hasIn(['prune', 'inherit'])) doc.setIn(['prune', 'inherit'], 'default');
-	doc.setIn(['prune', 'prune', 'schedule'], pruneSchedule);
+	if (!doc.hasIn([prune, 'inherit'])) doc.setIn([prune, 'inherit'], name);
+	doc.setIn([prune, 'prune', 'schedule'], pruneSchedule);
 	const defaults: [string, string][] = [
 		['schedule-permission', 'system'],
 		['schedule-lock-wait', LOCK_WAIT],
 		['schedule-log', SCHEDULE_LOG]
 	];
 	for (const [key, value] of defaults) {
-		if (!doc.hasIn(['prune', 'prune', key])) doc.setIn(['prune', 'prune', key], value);
+		if (!doc.hasIn([prune, 'prune', key])) doc.setIn([prune, 'prune', key], value);
 	}
+}
+
+/**
+ * Applies the settings of a repository to `conf/profiles.yaml`. Comments and other
+ * keys (e.g. a hand-written `keep-last`) are kept.
+ */
+export function updateRepository(text: string, name: string, settings: RepositorySettings) {
+	const doc = profilesDocument(text);
+	if (!isMap(doc.get(name))) throw new Error(`There is no repository ${name}`);
+	applySettings(doc, name, settings);
 	return doc.toString();
+}
+
+/** Adds a repository profile. `env`: environment of its restic runs (e.g. REST credentials). */
+export function addRepository(
+	text: string,
+	name: string,
+	repository: string,
+	settings: RepositorySettings,
+	env?: Record<string, string>
+) {
+	const doc = profilesDocument(text);
+	const problem = repositoryNameProblem(name, repositoryNamesOf(doc));
+	if (problem) throw new Error(problem);
+	const profile: Json = { repository, 'password-file': passwordFile(name), initialize: true };
+	if (env && Object.keys(env).length) profile.env = env;
+	doc.set(name, doc.createNode(profile));
+	applySettings(doc, name, settings);
+	return doc.toString();
+}
+
+/** Removes a repository profile and its prune profile. */
+export function removeRepository(text: string, name: string) {
+	if (name === DEFAULT_REPOSITORY) throw new Error('The default repository cannot be removed');
+	const doc = profilesDocument(text);
+	if (!isMap(doc.get(name))) throw new Error(`There is no repository ${name}`);
+	doc.delete(name);
+	doc.delete(pruneProfile(name));
+	return doc.toString();
+}
+
+/** the service of the restic project's compose file */
+const RESTIC_SERVICE = 'restic';
+
+/**
+ * Mounts (or unmounts) the folder of a local repository into the restic container
+ * in the override file. Returns the new override file, '' = empty.
+ */
+export function repositoryMount(override: string, dir: string, mount: boolean) {
+	const doc = parseYamlMap(override, 'The compose override file');
+	const entry = `${dir}:${dir}`;
+	const path = ['services', RESTIC_SERVICE, 'volumes'];
+	const volumes = doc.getIn(path);
+	const has = isSeq(volumes) && volumes.items.some((i) => isScalar(i) && i.value === entry);
+	if (mount && !has) {
+		if (isSeq(volumes)) volumes.add(doc.createNode(entry));
+		else doc.setIn(path, doc.createNode([entry]));
+	}
+	if (!mount && has) {
+		volumes.items = volumes.items.filter((i) => !(isScalar(i) && i.value === entry));
+		// clean up what only held the mount
+		for (let depth = path.length; depth > 0; depth--) {
+			const node = doc.getIn(path.slice(0, depth));
+			if ((isSeq(node) || isMap(node)) && node.items.length === 0) {
+				doc.deleteIn(path.slice(0, depth));
+			}
+		}
+	}
+	return overrideString(doc);
 }
 
 /** Host path of a local repository (it has to be mounted into the container). */
