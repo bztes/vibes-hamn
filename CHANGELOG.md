@@ -1,5 +1,11 @@
 # @bztes/vibes-dockit
 
+## 0.12.0
+
+### Minor Changes
+
+- [`7a3215f`](https://github.com/bztes/vibes-hamn/commit/7a3215f23d70e8ecfb97c0213e772454a2a73b61) Thanks [@bztes](https://github.com/bztes)! - Rename to Hamn
+
 ## 0.11.0
 
 ### Minor Changes
