@@ -1,5 +1,5 @@
 import { isMap } from 'yaml';
-import { parseYamlMap, type Json } from '#lib/dockit-config.js';
+import { parseYamlMap, type Json } from '#lib/project-config.js';
 import {
 	NETWORK_KEYS,
 	applyProxy,
@@ -13,7 +13,7 @@ import {
 	setNetwork
 } from './proxy';
 
-/** Docker name of the external network older Dockit versions attached `services` to, `null` = none. */
+/** Docker name of the external network older versions attached `services` to, `null` = none. */
 function legacyNetwork(compose: Json, services: string[]) {
 	const own = servicesOf(compose);
 	const [found] = Object.entries(networksOf(compose))
@@ -27,7 +27,7 @@ function legacyNetwork(compose: Json, services: string[]) {
 }
 
 /**
- * Projects from before the override file: Dockit attached the routed services
+ * Projects from before the override file: the app attached the routed services
  * to the caddy network in the compose file itself. Moves that into the
  * override file. Returns `null` when there is nothing to move.
  */

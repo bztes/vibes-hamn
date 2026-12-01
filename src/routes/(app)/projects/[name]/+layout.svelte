@@ -81,11 +81,11 @@
 
 	const deployed = $derived(s.total > 0);
 	const active = $derived(s.running > 0);
-	// dockit cannot run docker commands on its own project
+	// The app cannot run docker commands on its own project
 	const locked = $derived(s.busy || s.isSelf);
 </script>
 
-<svelte:head><title>{params.name} · Dockit</title></svelte:head>
+<svelte:head><title>{params.name} · Hamn</title></svelte:head>
 
 <BackLink href="/">Projects</BackLink>
 
@@ -98,7 +98,7 @@
 			{:else}
 				<ProjectState state={s.state} running={s.running} total={s.total} />
 			{/if}
-			{#if s.isSelf}<Badge tone="violet">This is Dockit</Badge>{/if}
+			{#if s.isSelf}<Badge tone="violet">This is Hamn</Badge>{/if}
 			<TemplateBadge template={s.template} />
 			{#if s.autoUpdate}<Badge>Auto update</Badge>{/if}
 		</div>

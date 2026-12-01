@@ -28,7 +28,7 @@
 		saving = true;
 		try {
 			await saveMeta({ name: summary.name, description, url, autoUpdate });
-			toast.success('Saved to dockit.json');
+			toast.success('Saved to compose.meta.json');
 		} catch (e) {
 			toast.error('Could not save', e);
 		} finally {

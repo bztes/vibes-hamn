@@ -6,16 +6,12 @@ import { runOk } from './exec';
 /**
  * Registry logins live in a regular docker config (`DOCKER_CONFIG`, in the
  * image `/data/docker`), written by `docker login`. Pulls by the docker cli and
- * the update checks both read it, and it works without Dockit too
+ * the update checks both read it, and it works without the app too
  * (`DOCKER_CONFIG=<data>/docker docker compose pull`).
  */
 
 export const DOCKER_HUB = 'docker.io';
-const HUB_KEYS = [
-	'index.docker.io',
-	'docker.io',
-	'registry-1.docker.io'
-];
+const HUB_KEYS = ['index.docker.io', 'docker.io', 'registry-1.docker.io'];
 
 function dockerConfigDir() {
 	return process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker');

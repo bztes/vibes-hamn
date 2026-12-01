@@ -115,7 +115,7 @@ export function startMonitor() {
 				const event = JSON.parse(line) as DockerEvent;
 				if (!event.Action.startsWith('exec_')) changed(event.Type);
 				if (event.Type !== 'container') continue;
-				handle(event).catch((e) => console.error('[dockit] monitor', e));
+				handle(event).catch((e) => console.error('monitor', e));
 			} catch {
 				/* ignore malformed lines */
 			}

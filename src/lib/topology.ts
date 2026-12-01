@@ -12,7 +12,7 @@ const first = (n: number) => `Remove ${n > 1 ? 'them' : 'it'} first.`;
 /** Why an object can't be removed, or null when it can. Shared by the UI and the commands. */
 export const blockers = {
 	container(c: TopologyContainer) {
-		if (c.isSelf) return 'Dockit can not remove its own containers.';
+		if (c.isSelf) return 'Hamn can not remove its own containers.';
 		if (c.state === 'running' || c.state === 'restarting' || c.state === 'paused')
 			return 'Stop the container before removing it.';
 		return null;

@@ -19,7 +19,7 @@ export const init: ServerInit = async () => {
 	if (building) return;
 	checkRoot();
 	await ensureDb();
-	await detectSelf().catch((e) => console.error('[dockit] self detection failed', e));
+	await detectSelf().catch((e) => console.error('self detection failed', e));
 	startMonitor();
 	startScheduler();
 	syncTemplates();

@@ -71,11 +71,11 @@ export interface TopologyContainer {
 	status: string;
 	health: string;
 	ports: string;
-	/** dockit project folder name, null for containers dockit does not manage */
+	/** project folder name, null for containers the app does not manage */
 	project: string | null;
 	/** compose project label (also set for compose projects outside the projects root) */
 	composeProject: string | null;
-	/** part of the project Dockit itself runs in */
+	/** part of the project the app itself runs in */
 	isSelf: boolean;
 	/** name of the container whose network stack this one shares (`network_mode: service:…`) */
 	sharesNetworkWith: string | null;

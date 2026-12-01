@@ -1,4 +1,4 @@
-import { isObject, type Json } from '#lib/dockit-config.js';
+import { isObject, type Json } from '#lib/project-config.js';
 import { PRESET_INFO, presetHooks, type Preset } from './presets';
 import { DUMPS_DIR, quote } from './presets/shared';
 
@@ -7,7 +7,7 @@ export { DUMPS_DIR };
 /**
  * Backup hooks: shell scripts that run before and after backups and restores,
  * e.g. a database dump. They live in the `restic-hooks` section of a project's
- * `dockit.json`, one set per service:
+ * `compose.meta.json`, one set per service:
  *
  *   "restic-hooks": {
  *     "db": {
@@ -19,7 +19,7 @@ export { DUMPS_DIR };
  * has the docker CLI and socket: commands inside a service run with
  * `docker exec <container>`. Dumps go to `.backup/`, which is backed up with
  * the project files. Backup hooks are resticprofile run hooks (scheduled
- * backups run them without Dockit), restore hooks are run by Dockit.
+ * backups run them without the app), restore hooks are run by the app.
  */
 export const PHASES = [
 	'pre-backup',
@@ -38,7 +38,7 @@ export type HookSet = Partial<Record<Phase, string>>;
 /** The hook sets of a project, by name (usually the service). */
 export type Hooks = Record<string, HookSet>;
 
-/** The hooks from the `restic-hooks` section of `dockit.json`. */
+/** The hooks from the `restic-hooks` section of `compose.meta.json`. */
 export function readHooks(section: Json | null): Hooks {
 	if (!section) return {};
 	const hooks: Hooks = {};

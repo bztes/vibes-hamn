@@ -270,7 +270,7 @@ export const deleteProject = command(
 	async ({ name, removeVolumes }) => {
 		const me = requireUserCommand();
 		const project = await loadProject(name);
-		if (project.isSelf) error(400, 'Dockit cannot delete itself');
+		if (project.isSelf) error(400, 'Hamn cannot delete itself');
 		const job = startJob(name, 'Delete project', me.username, async (ctx) => {
 			if (project.composeFile) {
 				await ctx.exec(

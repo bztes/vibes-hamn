@@ -22,8 +22,7 @@ const LABELS: Record<ProjectAction, string> = {
 	update: 'Update'
 };
 
-const SELF_ERROR =
-	'Dockit cannot run docker commands on its own project. Use the terminal for that.';
+const SELF_ERROR = 'Hamn cannot run docker commands on its own project. Use the terminal for that.';
 
 export function containersOf(project: ProjectInfo, containers: Container[]) {
 	return containers.filter((c) =>

@@ -1,17 +1,49 @@
+import { existsSync } from 'node:fs';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { isMap, isScalar, parseDocument } from 'yaml';
-import { isObject, type DockitConfig } from '#lib/dockit-config.js';
+import { CONFIG_FILE, isObject, type ProjectConfig } from '#lib/project-config.js';
 
-/** Where projects from before `dockit.json` kept Dockit's settings. */
+/** Settings file of a project from before the rename. */
+const LEGACY_CONFIG_FILE = 'dockit.json';
+
+/** Renames the settings file of a project from before the rename. */
+export async function renameLegacyConfig(dir: string) {
+	const legacy = path.join(dir, LEGACY_CONFIG_FILE);
+	if (existsSync(legacy) && !existsSync(path.join(dir, CONFIG_FILE))) {
+		await rename(legacy, path.join(dir, CONFIG_FILE));
+	}
+}
+
+/**
+ * Generated files had another name before the rename: removes the old one and points the
+ * user's main config file, which includes it, to the new name.
+ */
+export async function renameGeneratedFile(
+	confDir: string,
+	mainFile: string,
+	from: string,
+	to: string
+) {
+	const old = path.join(confDir, from);
+	if (!existsSync(old)) return;
+	const main = path.join(confDir, mainFile);
+	const source = await readFile(main, 'utf8').catch(() => null);
+	if (source !== null && source.includes(from)) await writeFile(main, source.replaceAll(from, to));
+	await rm(old, { force: true });
+}
+
+/** Where projects from before `compose.meta.json` kept the app's settings. */
 export const LEGACY_KEY = 'x-dockit';
 
-import type { Json } from '#lib/dockit-config.js';
+import type { Json } from '#lib/project-config.js';
 
 /** The settings from the `x-dockit` block of a compose file (older projects), `null` = none. */
-export function legacyConfig(compose: Json | null): DockitConfig | null {
+export function legacyConfig(compose: Json | null): ProjectConfig | null {
 	const x = compose?.[LEGACY_KEY];
 	if (!isObject(x)) return null;
 	const { domains, restic, ...meta } = x;
-	const config: DockitConfig = { ...meta };
+	const config: ProjectConfig = { ...meta };
 	if (domains !== undefined) config.caddy = { domains };
 	// `restic: true` (or an empty block) = backed up with the defaults
 	if (restic !== undefined && restic !== null && restic !== false) {

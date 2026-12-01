@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
-	dockitProfiles,
+	projectProfiles,
 	envValue,
 	excludeMatcher,
 	excludeChecker,
@@ -77,7 +77,7 @@ describe('profiles', () => {
 
 	it('generates one profile per project', () => {
 		const out = parse(
-			dockitProfiles([
+			projectProfiles([
 				{
 					project: 'app',
 					dir: '/opt/stacks/app',
@@ -103,7 +103,7 @@ describe('profiles', () => {
 			])
 		);
 		expect(out.global).toEqual({ scheduler: 'crond' });
-		expect(out['dockit-app']).toEqual({
+		expect(out['project-app']).toEqual({
 			inherit: 'default',
 			backup: {
 				source: ['/opt/stacks/app', volumePath('app_data')],
@@ -124,9 +124,9 @@ describe('profiles', () => {
 			retention: { path: false, tag: ['project=app'], 'group-by': 'tags' }
 		});
 		// no schedule = manual backups only, the name can't clash with the default profile
-		expect(out['dockit-default'].backup.schedule).toBeUndefined();
+		expect(out['project-default'].backup.schedule).toBeUndefined();
 		// without hooks there is nothing to call
-		expect(out['dockit-default'].backup['run-before']).toBeUndefined();
+		expect(out['project-default'].backup['run-before']).toBeUndefined();
 		expect(out.default).toBeUndefined();
 	});
 
@@ -134,7 +134,7 @@ describe('profiles', () => {
 		const out = parse(
 			mainProfiles('s3:host/bucket', { keepDaily: 7, keepWeekly: 4, keepMonthly: 6 })
 		);
-		expect(out.includes).toEqual(['dockit.yaml']);
+		expect(out.includes).toEqual(['projects.yaml']);
 		expect(out.default.repository).toBe('s3:host/bucket');
 		expect(out.default.retention['keep-daily']).toBe(7);
 		expect(out.prune.prune.schedule).toBe('Sun 04:00');
@@ -142,7 +142,7 @@ describe('profiles', () => {
 
 	it('leaves out retention and prune for append-only repositories', () => {
 		const out = parse(mainProfiles('rest:https://host:8000/', null));
-		expect(out.includes).toEqual(['dockit.yaml']);
+		expect(out.includes).toEqual(['projects.yaml']);
 		expect(out.default.repository).toBe('rest:https://host:8000/');
 		expect(out.default.retention).toBeUndefined();
 		expect(out.prune).toBeUndefined();

@@ -69,8 +69,8 @@ async function sendEmail(channel: Extract<Channel, { type: 'email' }>, event: No
 	await smtpTransport(c).sendMail({
 		from: c.from,
 		to: channel.config.to,
-		subject: `[dockit] ${event.title}`,
-		text: `${event.message}\n\n— dockit`
+		subject: `[Hamn] ${event.title}`,
+		text: `${event.message}\n\n— Hamn`
 	});
 }
 
@@ -129,7 +129,7 @@ export async function notify(event: NotificationEvent) {
 		.from(notificationChannel)
 		.where(eq(notificationChannel.enabled, true))
 		.catch((e) => {
-			console.error('[dockit] failed to load notification channels', e);
+			console.error('failed to load notification channels', e);
 			return [];
 		});
 	const channels = rows
@@ -144,7 +144,7 @@ export async function notify(event: NotificationEvent) {
 			try {
 				await sendToChannel(c, event);
 			} catch (e) {
-				console.error(`[dockit] notification "${c.name}" failed`, e);
+				console.error(`notification "${c.name}" failed`, e);
 				await logActivity({
 					project: event.project,
 					type: 'notification_failed',

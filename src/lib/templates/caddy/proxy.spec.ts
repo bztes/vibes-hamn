@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { mergeCompose } from '#lib/dockit-config.js';
+import { mergeCompose } from '#lib/project-config.js';
 import {
 	applyProxy,
 	caddySites,

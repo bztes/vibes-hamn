@@ -55,7 +55,7 @@ export interface LayoutContainer {
 export interface LayoutGroup {
 	key: string;
 	label: string;
-	/** dockit project to link to */
+	/** own project of the app, to link to */
 	project: string | null;
 	x: number;
 	y: number;

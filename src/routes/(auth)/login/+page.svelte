@@ -6,7 +6,7 @@
 	import Input from '#lib/components/ui/Input.svelte';
 </script>
 
-<svelte:head><title>Sign in · Dockit</title></svelte:head>
+<svelte:head><title>Sign in · Hamn</title></svelte:head>
 
 <h1 class="text-lg font-semibold">Welcome back</h1>
 <p class="mt-1 mb-6 text-sm text-zinc-500">Sign in to manage your containers.</p>

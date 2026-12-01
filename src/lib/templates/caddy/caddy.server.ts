@@ -20,7 +20,7 @@ import {
 	type Container
 } from '#lib/server/docker.js';
 import { run } from '#lib/server/exec.js';
-import { getSection, setSection } from '#lib/dockit-config.js';
+import { getSection, setSection } from '#lib/project-config.js';
 import {
 	listProjects,
 	loadProject,
@@ -30,6 +30,7 @@ import {
 	validateCompose,
 	type ProjectInfo
 } from '#lib/server/projects.js';
+import { renameGeneratedFile } from '#lib/server/legacy.js';
 import type { ServerTemplate } from '#lib/server/templates.js';
 import type { CaddyValues } from './index';
 import { migrateNetworks } from './migrate';
@@ -55,8 +56,8 @@ import {
 /**
  * Caddy integration: the caddy project runs the official image with a
  * Caddyfile in `conf/`. The domains of all projects (`caddy.domains` of their
- * `dockit.json`) are
- * written to `conf/dockit.caddy` and applied with `caddy reload` — no
+ * `compose.meta.json`) are
+ * written to `conf/sites.caddy` and applied with `caddy reload` — no
  * container has to be recreated when a domain changes. Routed services join
  * the shared caddy network, no published ports needed.
  */
@@ -64,7 +65,7 @@ export const CADDY_IMAGE = 'caddy:2-alpine';
 const DEFAULT_NETWORK = 'caddy';
 const CONF_DIR = 'conf';
 const MAIN_FILE = 'Caddyfile';
-const SITES_FILE = 'dockit.caddy';
+const SITES_FILE = 'sites.caddy';
 
 /**
  * - ready / stopped: the caddy project of this template (running or not)
@@ -75,7 +76,7 @@ export type CaddyState = 'ready' | 'stopped' | 'missing';
 export interface CaddyInfo {
 	state: CaddyState;
 	container: { id: string; name: string; image: string; state: string } | null;
-	/** Dockit project that runs the caddy container (if it is in the projects folder) */
+	/** project that runs the caddy container (if it is in the projects folder) */
 	project: string | null;
 	/** folder of that project */
 	dir: string | null;
@@ -214,7 +215,7 @@ function watchConf(dir: string) {
 	}
 }
 
-/** compose files edited outside of Dockit (git pull, ssh, …) */
+/** compose files edited outside of the app (git pull, ssh, …) */
 let interval: NodeJS.Timeout | undefined;
 function startInterval() {
 	interval ??= setInterval(() => void caddyTemplate.sync?.(), 60_000);
@@ -228,7 +229,7 @@ async function writeIfChanged(file: string, content: string) {
 	await writeFile(file, content);
 }
 
-/** Writes `conf/dockit.caddy` and reloads Caddy when the config changed. Returns an error. */
+/** Writes `conf/sites.caddy` and reloads Caddy when the config changed. Returns an error. */
 async function doSync(): Promise<string | null> {
 	const projects = await listProjects();
 	const caddy = await getCaddy(projects);
@@ -247,9 +248,10 @@ async function doSync(): Promise<string | null> {
 			: []
 	);
 	const sites = caddySites(sources);
+	await renameGeneratedFile(path.join(dir, CONF_DIR), MAIN_FILE, 'dockit.caddy', SITES_FILE);
 	await writeIfChanged(path.join(dir, CONF_DIR, SITES_FILE), sites);
 	await linkCertificates(caddy, projects).catch((e) =>
-		console.error('[dockit] Could not link the certificates:', e)
+		console.error('Could not link the certificates:', e)
 	);
 	watchConf(path.join(dir, CONF_DIR));
 	startInterval();
@@ -380,7 +382,7 @@ async function linkCertificates(caddy: CaddyInfo, projects: ProjectInfo[]) {
 		: new Map<string, { issuer: string }>();
 
 	for (const { dir, names, links } of entries) {
-		// stale links of Dockit (pointing into Caddy's storage)
+		// stale links of the app (pointing into Caddy's storage)
 		for (const name of links.filter((l) => !names.includes(l))) {
 			const link = path.join(dir, name);
 			if ((await readlink(link)).startsWith(root + path.sep)) await unlink(link);
@@ -439,7 +441,7 @@ export function caddyCompose(network: string) {
     networks:
       - ${network}
     volumes:
-      # Caddyfile (yours) and dockit.caddy (generated from the domains of all projects)
+      # Caddyfile (yours) and sites.caddy (generated from the domains of all projects)
       - ./${CONF_DIR}:/etc/caddy:ro
       - data:/data
       - config:/config
@@ -490,7 +492,7 @@ const caddyTemplate: ServerTemplate<CaddyValues> = {
 	beforeUp: prepareUp,
 	async sync() {
 		const problem = await syncCaddy();
-		if (problem) console.error(`[dockit] ${problem}`);
+		if (problem) console.error(`${problem}`);
 	},
 	migrate: (sources) =>
 		migrateNetworks(
@@ -555,7 +557,7 @@ async function conflicts(name: string, domains: string[]) {
 }
 
 /**
- * Saves the routes to `dockit.json`, attaches the routed services to the caddy
+ * Saves the routes to `compose.meta.json`, attaches the routed services to the caddy
  * network in the override file and applies the routes right away. Returns an
  * error.
  */

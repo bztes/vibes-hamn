@@ -52,7 +52,7 @@
 	});
 </script>
 
-<svelte:head><title>Resources · Dockit</title></svelte:head>
+<svelte:head><title>Resources · Hamn</title></svelte:head>
 
 <PageHeader
 	title="Resources"

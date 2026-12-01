@@ -61,7 +61,7 @@
 	}
 </script>
 
-<svelte:head><title>Projects · Dockit</title></svelte:head>
+<svelte:head><title>Projects · Hamn</title></svelte:head>
 
 <PageHeader title="Projects">
 	{#snippet description()}
@@ -84,7 +84,7 @@
 {#if !overview.rootExists}
 	<Alert class="mt-8" title="The folder {overview.root} does not exist.">
 		Check the <code class="font-mono text-xs">PROJECTS_ROOT</code> environment variable (and the volume
-		mount when Dockit runs in docker).
+		mount when Hamn runs in docker).
 	</Alert>
 {/if}
 
@@ -110,7 +110,7 @@
 			title={search ? 'No matching projects' : 'No projects yet'}
 			description={search
 				? undefined
-				: 'Create your first project — Dockit creates the folder and the compose file for you.'}
+				: 'Create your first project — Hamn creates the folder and the compose file for you.'}
 		>
 			{#if !search && overview.rootExists}
 				<Button href="/projects/new" variant="primary"><Plus /> New project</Button>
@@ -140,7 +140,7 @@
 				</div>
 
 				<div class="mt-3 flex flex-wrap gap-1.5">
-					{#if p.isSelf}<Badge tone="violet">Dockit</Badge>{/if}
+					{#if p.isSelf}<Badge tone="violet">Hamn</Badge>{/if}
 					<TemplateBadge template={p.template} />
 					{#if p.updates > 0}
 						<Badge tone="info"><CircleArrowUp /> {p.updates} update{p.updates > 1 ? 's' : ''}</Badge

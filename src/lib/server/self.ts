@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DOCKIT_SELF_PROJECT } from '$app/env/private';
+import { SELF_PROJECT } from '$app/env/private';
 import { run } from './exec';
 
 /**
  * When running inside a compose project we detect our own container through the
- * docker socket so the UI can mark the project. Dockit can't recreate itself (it
+ * docker socket so the UI can mark the project. The app can't recreate itself (it
  * would be killed half way), so docker actions on its own project are disabled.
  */
 export interface SelfInfo {
@@ -36,8 +36,8 @@ function containerIdCandidates() {
 }
 
 export async function detectSelf() {
-	if (DOCKIT_SELF_PROJECT) {
-		self = { project: DOCKIT_SELF_PROJECT };
+	if (SELF_PROJECT) {
+		self = { project: SELF_PROJECT };
 	} else if (existsSync('/.dockerenv')) {
 		for (const id of containerIdCandidates()) {
 			const res = await run('docker', [
@@ -53,7 +53,7 @@ export async function detectSelf() {
 			break;
 		}
 	}
-	if (self) console.log(`[dockit] running as project "${self.project}"`);
+	if (self) console.log(`running as project "${self.project}"`);
 	return self;
 }
 

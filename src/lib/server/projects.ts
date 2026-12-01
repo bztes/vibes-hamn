@@ -8,9 +8,9 @@ import { getSelf } from './self';
 import { maskEnv, unmaskEnv } from '#lib/env.js';
 import { matchTemplate, syncTemplates, templateLinks } from './templates';
 import { migrateProject } from './migrate';
-import { LEGACY_KEY } from './legacy';
+import { LEGACY_KEY, renameLegacyConfig } from './legacy';
 import {
-	DOCKIT_FILE,
+	CONFIG_FILE,
 	NEW_OVERRIDE_FILE,
 	OVERRIDE_FILES,
 	hasContent,
@@ -19,9 +19,9 @@ import {
 	parseConfig,
 	parseYamlMap,
 	stringifyConfig,
-	type DockitConfig,
+	type ProjectConfig,
 	type Json
-} from '#lib/dockit-config.js';
+} from '#lib/project-config.js';
 
 export const COMPOSE_FILES = [
 	'compose.yaml',
@@ -43,7 +43,7 @@ export interface ProjectInfo {
 	name: string;
 	dir: string;
 	composeFile: string | null;
-	/** compose override file, where Dockit puts its changes to the compose setup */
+	/** compose override file, where the app puts its changes to the compose setup */
 	overrideFile: string | null;
 	/** docker compose project name */
 	composeName: string;
@@ -55,8 +55,8 @@ export interface ProjectInfo {
 	template: string | null;
 	parseError: string | null;
 	isSelf: boolean;
-	/** `dockit.json` */
-	config: DockitConfig;
+	/** `compose.meta.json` */
+	config: ProjectConfig;
 	/** compose file merged with the override, `null` = it can't be parsed */
 	compose: Record<string, unknown> | null;
 }
@@ -125,7 +125,7 @@ function composeServices(json: Record<string, unknown>) {
 	return { name: typeof json.name === 'string' ? json.name : null, services };
 }
 
-function metaOf(config: DockitConfig): ProjectMeta {
+function metaOf(config: ProjectConfig): ProjectMeta {
 	return {
 		description: typeof config.description === 'string' ? config.description : undefined,
 		url: typeof config.url === 'string' ? config.url : undefined,
@@ -142,23 +142,24 @@ export async function loadProject(name: string): Promise<ProjectInfo> {
 
 export const readOptional = (file: string) => readFile(file, 'utf8').catch(() => null);
 
-/** The raw files of a project: compose file, override file (if any) and `dockit.json`. */
+/** The raw files of a project: compose file, override file (if any) and `compose.meta.json`. */
 async function readFiles(dir: string, composeFile: string) {
+	await renameLegacyConfig(dir);
 	const overrideFile = findOverrideFile(dir);
 	const [compose, override, config] = await Promise.all([
 		readFile(path.join(dir, composeFile), 'utf8'),
 		overrideFile ? readOptional(path.join(dir, overrideFile)) : null,
-		readOptional(path.join(dir, DOCKIT_FILE))
+		readOptional(path.join(dir, CONFIG_FILE))
 	]);
 	return { overrideFile, compose, override: override ?? '', config };
 }
 
-/** Parses `dockit.json` (`null` = no file), the error message is prefixed with the file name. */
-function parseConfigFile(source: string | null): DockitConfig {
+/** Parses `compose.meta.json` (`null` = no file), the error message is prefixed with the file name. */
+function parseConfigFile(source: string | null): ProjectConfig {
 	try {
 		return source !== null ? parseConfig(source) : {};
 	} catch (e) {
-		throw new Error(`${DOCKIT_FILE}: ${e instanceof Error ? e.message : e}`, { cause: e });
+		throw new Error(`${CONFIG_FILE}: ${e instanceof Error ? e.message : e}`, { cause: e });
 	}
 }
 
@@ -257,9 +258,9 @@ export async function validateCompose(
 	}
 	await mkdir(dir, { recursive: true });
 	const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-	const tmp = path.join(dir, `.dockit-validate-${stamp}.yaml`);
-	const tmpOverride = override ? path.join(dir, `.dockit-validate-${stamp}.override.yaml`) : null;
-	const tmpEnv = env !== undefined ? path.join(dir, `.dockit-validate-${stamp}.env`) : null;
+	const tmp = path.join(dir, `.validate-${stamp}.yaml`);
+	const tmpOverride = override ? path.join(dir, `.validate-${stamp}.override.yaml`) : null;
+	const tmpEnv = env !== undefined ? path.join(dir, `.validate-${stamp}.env`) : null;
 	const existing = override === undefined ? findOverrideFile(dir) : null;
 	try {
 		await writeFile(tmp, source);
@@ -295,12 +296,12 @@ export async function writeCompose(name: string, source: string) {
 	syncTemplates();
 }
 
-/** The files Dockit changes in a project. */
+/** The files the app changes in a project. */
 export interface ProjectSources {
 	compose: string;
 	/** content of the override file, '' = there is none */
 	override: string;
-	config: DockitConfig;
+	config: ProjectConfig;
 }
 
 export async function readSources(project: ProjectInfo): Promise<ProjectSources> {
@@ -313,9 +314,9 @@ export async function readSources(project: ProjectInfo): Promise<ProjectSources>
 	}
 }
 
-export async function writeConfig(dir: string, config: DockitConfig) {
+export async function writeConfig(dir: string, config: ProjectConfig) {
 	const content = stringifyConfig(config);
-	const file = path.join(dir, DOCKIT_FILE);
+	const file = path.join(dir, CONFIG_FILE);
 	if (content !== null) await writeFile(file, content);
 	else await unlink(file).catch(() => {});
 }
@@ -349,8 +350,8 @@ export async function saveSources(
 	syncTemplates();
 }
 
-/** Changes `dockit.json`. */
-export async function updateConfig(name: string, edit: (config: DockitConfig) => DockitConfig) {
+/** Changes `compose.meta.json`. */
+export async function updateConfig(name: string, edit: (config: ProjectConfig) => ProjectConfig) {
 	const project = await loadProject(name);
 	const current = await readSources(project);
 	await saveSources(project, current, { config: edit(current.config) });
@@ -372,7 +373,7 @@ export async function createProjectFolder(
 	compose: string,
 	env: string,
 	files: Record<string, string> = {},
-	config?: DockitConfig
+	config?: ProjectConfig
 ) {
 	const dir = projectDir(name);
 	if (existsSync(dir)) {
@@ -381,7 +382,7 @@ export async function createProjectFolder(
 	await mkdir(dir, { recursive: true });
 	await writeFile(path.join(dir, 'compose.yaml'), withNewline(compose));
 	const content = config && stringifyConfig(config);
-	if (content) await writeFile(path.join(dir, DOCKIT_FILE), content);
+	if (content) await writeFile(path.join(dir, CONFIG_FILE), content);
 	if (env.trim()) await writeFile(path.join(dir, '.env'), env, { mode: 0o600 });
 	for (const [rel, content] of Object.entries(files)) {
 		const file = path.join(dir, rel);
@@ -402,7 +403,7 @@ export async function trashProject(name: string) {
 	return target;
 }
 
-/** Updates the project metadata in `dockit.json`, the template sections are kept. */
+/** Updates the project metadata in `compose.meta.json`, the template sections are kept. */
 export async function writeMeta(name: string, meta: ProjectMeta) {
 	await updateConfig(name, (config) => ({
 		...config,

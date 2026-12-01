@@ -81,7 +81,7 @@
 	}
 </script>
 
-<svelte:head><title>New project · Dockit</title></svelte:head>
+<svelte:head><title>New project · Hamn</title></svelte:head>
 
 {#snippet option(
 	active: boolean,

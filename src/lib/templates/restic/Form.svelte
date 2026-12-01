@@ -85,7 +85,7 @@
 	<Switch
 		bind:checked={values.appendOnly}
 		label="Append-only repository"
-		description="The repository refuses deletes, e.g. rest-server --append-only. Old snapshots are then neither forgotten nor pruned by Dockit — do that with full access to the repository."
+		description="The repository refuses deletes, e.g. rest-server --append-only. Old snapshots are then neither forgotten nor pruned by Hamn — do that with full access to the repository."
 	/>
 
 	{#if !values.appendOnly}
@@ -105,8 +105,8 @@
 	<p class="text-sm text-zinc-500">
 		Runs resticprofile on a schedule. Every other project gets a
 		<span class="font-medium text-zinc-700 dark:text-zinc-300">Backups</span> tab to back up its
-		folder and volumes. Dockit writes the profiles to
-		<code class="font-mono text-xs">conf/dockit.yaml</code>;
+		folder and volumes. Hamn writes the profiles to
+		<code class="font-mono text-xs">conf/projects.yaml</code>;
 		<code class="font-mono text-xs">conf/profiles.yaml</code> is yours for the repository, retention
 		and prune schedule. Credentials of remote repositories (including the REST server) go into the
 		<code class="font-mono text-xs">.env</code> file.

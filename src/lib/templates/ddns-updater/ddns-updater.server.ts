@@ -28,7 +28,7 @@ const ddnsTemplate: ServerTemplate<DdnsConfig> = {
 		return ddnsFiles(config);
 	},
 	async afterCreate(name) {
-		// as root (dockit in docker) the files would be unreadable for the container
+		// as root (the app in docker) the files would be unreadable for the container
 		if (process.getuid?.() !== 0) return;
 		const file = path.join(projectDir(name), DDNS_CONFIG_FILE);
 		await chown(path.dirname(file), DDNS_UID, DDNS_UID);

@@ -5,7 +5,7 @@ const optional = (value: string | undefined) => (value && value.trim() ? value.t
 
 export const variables = defineEnvVars({
 	DATA_DIR: {
-		description: 'Directory where dockit stores its config.json and sqlite database (dockit.db).',
+		description: 'Directory for config.json and the sqlite database (app.db).',
 		schema: (value) => optional(value) ?? './data'
 	},
 	PROJECTS_ROOT: {
@@ -19,8 +19,8 @@ export const variables = defineEnvVars({
 			return root && path.resolve(root);
 		}
 	},
-	DOCKIT_SELF_PROJECT: {
-		description: 'Folder name of the project that runs dockit itself (auto-detected in docker).',
+	SELF_PROJECT: {
+		description: 'Folder name of the project the app itself runs in (auto-detected in docker).',
 		schema: optional
 	}
 });

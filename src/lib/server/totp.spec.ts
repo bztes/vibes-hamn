@@ -52,9 +52,9 @@ describe('totp', () => {
 		const uri = new URL(otpauthUri(rfcSecret, 'nico'));
 		expect(uri.protocol).toBe('otpauth:');
 		expect(uri.host).toBe('totp');
-		expect(decodeURIComponent(uri.pathname)).toBe('/Dockit:nico');
+		expect(decodeURIComponent(uri.pathname)).toBe('/Hamn:nico');
 		expect(uri.searchParams.get('secret')).toBe(rfcSecret);
-		expect(uri.searchParams.get('issuer')).toBe('Dockit');
+		expect(uri.searchParams.get('issuer')).toBe('Hamn');
 	});
 
 	it('generates 10 unique recovery codes', () => {

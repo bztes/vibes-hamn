@@ -23,7 +23,7 @@ async function tick() {
 	await checkAllUpdates((project) => {
 		if (project.meta.autoUpdate && !project.isSelf) {
 			runProjectAction(project.name, 'update', 'auto-update').catch((e) =>
-				console.error(`[dockit] auto update of ${project.name} failed`, e)
+				console.error(`auto update of ${project.name} failed`, e)
 			);
 		}
 	});

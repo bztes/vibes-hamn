@@ -2,8 +2,8 @@
 import type { SessionUser, validateSession } from '#lib/server/auth.js';
 
 declare global {
-	/** Dockit's version from package.json, injected at build time. */
-	const __DOCKIT_VERSION__: string;
+	/** The app's version from package.json, injected at build time. */
+	const __APP_VERSION__: string;
 
 	namespace App {
 		interface Locals {

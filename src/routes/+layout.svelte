@@ -10,7 +10,7 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<title>Dockit</title>
+	<title>Hamn</title>
 </svelte:head>
 
 {@render children()}

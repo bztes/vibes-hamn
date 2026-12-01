@@ -26,7 +26,7 @@ const status = (p: Promise<unknown>) =>
 const body = (text: string) => Readable.toWeb(Readable.from([Buffer.from(text)])) as ReadableStream;
 
 beforeEach(async () => {
-	base = await mkdtemp(path.join(tmpdir(), 'dockit-files-'));
+	base = await mkdtemp(path.join(tmpdir(), 'files-'));
 	const dir = path.join(base, 'projects', 'app');
 	await mkdir(path.join(dir, 'config'), { recursive: true });
 	await writeFile(path.join(dir, 'compose.yaml'), 'services: {}\n');

@@ -1,10 +1,10 @@
-# Put this file into <projects folder>/dockit/compose.yaml (e.g. /home/me/docker/dockit)
-# so that Dockit shows up as a project in itself (update it from the terminal).
+# Put this file into <projects folder>/hamn/compose.yaml (e.g. /home/me/docker/hamn)
+# so that Hamn shows up as a project in itself (update it from the terminal).
 # Settings go into a .env file next to it, see .env.example.
 
 services:
-  dockit:
-    image: ghcr.io/bztes/vibes-dockit:latest
+  hamn:
+    image: ghcr.io/bztes/vibes-hamn:latest
     restart: unless-stopped
     environment:
       - PROJECTS_ROOT
@@ -19,5 +19,5 @@ services:
       # IMPORTANT: mount the projects folder with the *same* path as on the host,
       # relative bind mounts in your compose files are resolved by the host daemon.
       - ${PROJECTS_ROOT:?set PROJECTS_ROOT in .env}:${PROJECTS_ROOT}
-      # Persistent Dockit state: settings (config.json) and the SQLite database (dockit.db)
+      # Persistent Hamn state: settings (config.json) and the SQLite database (app.db)
       - ${DATA_DIR:-./data}:/data

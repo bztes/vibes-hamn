@@ -6,11 +6,11 @@
 	import Input from '#lib/components/ui/Input.svelte';
 </script>
 
-<svelte:head><title>Setup · Dockit</title></svelte:head>
+<svelte:head><title>Setup · Hamn</title></svelte:head>
 
 <h1 class="text-lg font-semibold">Create the admin account</h1>
 <p class="mt-1 mb-6 text-sm text-zinc-500">
-	This is the first start of Dockit. After this account is created, signup is closed — further users
+	This is the first start of Hamn. After this account is created, signup is closed — further users
 	can be added by an admin.
 </p>
 

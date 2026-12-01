@@ -3,7 +3,7 @@ import type { ProjectTab } from '#lib/templates/types.js';
 import type { ProjectAction } from './actions';
 import type { JobContext } from './jobs';
 import type { ProjectInfo, ProjectSources } from './projects';
-import { getSection, type DockitConfig } from '#lib/dockit-config.js';
+import { getSection, type ProjectConfig } from '#lib/project-config.js';
 
 export interface ComposeService {
 	name: string;
@@ -24,8 +24,8 @@ export interface ServerTemplate<V = unknown> {
 		env?: string;
 		/** further files, path relative to the project folder → content (written with mode 600) */
 		files?: Record<string, string>;
-		/** `dockit.json` of the new project */
-		config?: DockitConfig;
+		/** `compose.meta.json` of the new project */
+		config?: ProjectConfig;
 	}>;
 	afterCreate?: (name: string) => void | Promise<void>;
 	/** tabs this template adds to `project` */
@@ -37,13 +37,13 @@ export interface ServerTemplate<V = unknown> {
 	/** runs before `docker compose up` of any project */
 	beforeUp?: (project: ProjectInfo, log?: (text: string) => void) => Promise<void>;
 	/**
-	 * Moves the template's changes of an older project (from before `dockit.json`
+	 * Moves the template's changes of an older project (from before `compose.meta.json`
 	 * and the override file) out of the compose file. Runs once, when the project is loaded.
 	 */
 	migrate?: (sources: ProjectSources) => Partial<ProjectSources>;
 	/** whether a compose file is an instance of this template (e.g. by image) */
 	matches?: (services: ComposeService[]) => boolean;
-	/** links the template's section of `dockit.json` (keyed by the template id) adds to a project */
+	/** links the template's section of `compose.meta.json` (keyed by the template id) adds to a project */
 	links?: (section: Record<string, unknown>) => string[];
 }
 
@@ -86,7 +86,7 @@ export async function beforeAction(project: ProjectInfo, action: ProjectAction, 
 /** A project was created, changed or removed. Runs in the background. */
 export function syncTemplates() {
 	for (const t of all()) {
-		t.sync?.().catch((e) => console.error(`[dockit] sync of template ${t.id} failed`, e));
+		t.sync?.().catch((e) => console.error(`sync of template ${t.id} failed`, e));
 	}
 }
 
@@ -97,7 +97,7 @@ export function migrateTemplates(sources: ProjectSources): ProjectSources {
 		try {
 			next = { ...next, ...t.migrate?.(next) };
 		} catch (e) {
-			console.error(`[dockit] migration of template ${t.id} failed`, e);
+			console.error(`migration of template ${t.id} failed`, e);
 		}
 	}
 	return next;
@@ -108,7 +108,7 @@ export function matchTemplate(services: ComposeService[]) {
 	return all().find((t) => t.matches?.(services))?.id ?? null;
 }
 
-export function templateLinks(config: DockitConfig) {
+export function templateLinks(config: ProjectConfig) {
 	return all().flatMap((t) => {
 		const section = getSection(config, t.id);
 		return section ? (t.links?.(section) ?? []) : [];

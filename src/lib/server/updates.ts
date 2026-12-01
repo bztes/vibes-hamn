@@ -126,7 +126,7 @@ export function checkAllUpdates(onFresh?: (project: ProjectInfo) => void) {
 					const fresh = await checkProjectUpdates(project);
 					if (fresh.length) onFresh?.(project);
 				} catch (e) {
-					console.error(`[dockit] update check for ${project.name} failed`, e);
+					console.error(`update check for ${project.name} failed`, e);
 				}
 			}
 			lastFullCheck = new Date();

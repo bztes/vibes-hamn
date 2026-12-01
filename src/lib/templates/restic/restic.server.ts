@@ -18,7 +18,7 @@ import { startJob, waitForJob, type JobContext } from '#lib/server/jobs.js';
 import { logActivity } from '#lib/server/db/index.js';
 import { notifyJobFailed } from '#lib/server/notify.js';
 import { hostDockerSocket } from '#lib/server/self.js';
-import { getSection, setSection } from '#lib/dockit-config.js';
+import { getSection, setSection } from '#lib/project-config.js';
 import {
 	getRoot,
 	listProjects,
@@ -27,6 +27,7 @@ import {
 	saveSources,
 	type ProjectInfo
 } from '#lib/server/projects.js';
+import { renameGeneratedFile } from '#lib/server/legacy.js';
 import type { ServerTemplate } from '#lib/server/templates.js';
 import type { ResticValues } from './index';
 import {
@@ -44,7 +45,7 @@ import {
 } from './hooks';
 import type { Preset } from './presets';
 import {
-	dockitProfiles,
+	projectProfiles,
 	envValue,
 	excludeMatcher,
 	localRepository,
@@ -69,10 +70,10 @@ import {
 /**
  * Restic integration: the restic project runs resticprofile with crond. Its
  * `conf/profiles.yaml` (repository, password, retention, prune) belongs to the
- * user; the backup settings of all projects (`restic` in `dockit.json`) are written
- * to `conf/dockit.yaml` and scheduled with `resticprofile schedule --all`.
- * Scheduled backups run without Dockit, manual ones and restores are started
- * by Dockit with `docker exec`. The container has the docker CLI and socket for
+ * user; the backup settings of all projects (`restic` in `compose.meta.json`) are written
+ * to `conf/projects.yaml` and scheduled with `resticprofile schedule --all`.
+ * Scheduled backups run without the app, manual ones and restores are started
+ * by the app with `docker exec`. The container has the docker CLI and socket for
  * the backup hooks.
  */
 const RESTIC_IMAGE = 'creativeprojects/resticprofile:0.33.1';
@@ -81,7 +82,7 @@ const DOCKER_CLI_IMAGE = 'docker:28-cli';
 const REPOSITORY = 'creativeprojects/resticprofile';
 const CONF_DIR = 'conf';
 const MAIN_FILE = 'profiles.yaml';
-const DOCKIT_FILE = 'dockit.yaml';
+const PROFILES_FILE = 'projects.yaml';
 const PASSWORD_FILE = 'password';
 
 /** resticprofile only adds jobs: the crontab is emptied first (`crontab -r` would break `crontab -l`) */
@@ -96,7 +97,7 @@ type ResticState = 'ready' | 'stopped' | 'missing';
 interface ResticInfo {
 	state: ResticState;
 	container: { id: string; name: string; state: string } | null;
-	/** Dockit project that runs the restic container */
+	/** project that runs the restic container */
 	project: string | null;
 	dir: string | null;
 	/** scheduling with the last configuration failed (e.g. a mistake in profiles.yaml) */
@@ -219,7 +220,7 @@ function watchConf(dir: string) {
 	try {
 		const fsw = watch(dir, (_event, file) => {
 			// our own writes of the generated files
-			if (file === DOCKIT_FILE) return;
+			if (file === PROFILES_FILE) return;
 			clearTimeout(watchTimer);
 			watchTimer = setTimeout(() => void resticTemplate.sync?.(), 500);
 		});
@@ -233,7 +234,7 @@ function watchConf(dir: string) {
 	}
 }
 
-/** compose files edited outside of Dockit, volumes created by a deploy, … */
+/** compose files edited outside of the app, volumes created by a deploy, … */
 let interval: NodeJS.Timeout | undefined;
 function startInterval() {
 	interval ??= setInterval(() => void resticTemplate.sync?.(), 60_000);
@@ -283,14 +284,15 @@ async function profileSources(states: ProjectState[], resticProject: string) {
 	}));
 }
 
-/** Writes `conf/dockit.yaml` and schedules again when the config changed. Returns an error. */
+/** Writes `conf/projects.yaml` and schedules again when the config changed. Returns an error. */
 async function doSync(): Promise<string | null> {
 	const projects = await listProjects();
 	const restic = await getRestic(projects);
 	const dir = restic.dir;
 	if (!dir || !restic.project) return null;
-	const profiles = dockitProfiles(await profileSources(projectStates(projects), restic.project));
-	await writeIfChanged(path.join(dir, CONF_DIR, DOCKIT_FILE), profiles);
+	const profiles = projectProfiles(await profileSources(projectStates(projects), restic.project));
+	await renameGeneratedFile(path.join(dir, CONF_DIR), MAIN_FILE, 'dockit.yaml', PROFILES_FILE);
+	await writeIfChanged(path.join(dir, CONF_DIR, PROFILES_FILE), profiles);
 	watchConf(path.join(dir, CONF_DIR));
 	startInterval();
 	if (restic.state !== 'ready' || !restic.container) return null;
@@ -353,7 +355,7 @@ function resticCompose(projectsRoot: string, dockerRoot: string, repository: str
     image: ${RESTIC_IMAGE}
     restart: unless-stopped
     # restic finds the previous snapshot of a project by host name and paths
-    hostname: dockit
+    hostname: restic
     entrypoint: ["/bin/sh", "-c"]
     command: ["${SCHEDULE_ALL}; exec crond -f"]
     depends_on:
@@ -363,7 +365,7 @@ function resticCompose(projectsRoot: string, dockerRoot: string, repository: str
       - path: .env
         required: false
     volumes:
-      # profiles.yaml (yours), dockit.yaml (generated from the backup settings of all projects) and the password
+      # profiles.yaml (yours), projects.yaml (generated from the backup settings of all projects) and the password
       - ./${CONF_DIR}:${CONFIG_DIR}
       # project folders and docker volumes, read for backups and written by restores
       - ${projectsRoot}:${projectsRoot}
@@ -464,7 +466,7 @@ const resticTemplate: ServerTemplate<ResticValues> = {
 					repository,
 					appendOnly ? null : { keepDaily, keepWeekly, keepMonthly }
 				),
-				[`${CONF_DIR}/${DOCKIT_FILE}`]: dockitProfiles([]),
+				[`${CONF_DIR}/${PROFILES_FILE}`]: projectProfiles([]),
 				[`${CONF_DIR}/${PASSWORD_FILE}`]: `${password}\n`
 			}
 		};
@@ -490,7 +492,7 @@ const resticTemplate: ServerTemplate<ResticValues> = {
 	},
 	async sync() {
 		const problem = await syncRestic();
-		if (problem) console.error(`[dockit] ${problem}`);
+		if (problem) console.error(`${problem}`);
 	},
 	matches: (services) => services.some((s) => !!s.image && isResticImage(s.image))
 };
@@ -738,7 +740,7 @@ interface RestoreOptions {
 
 export async function restoreProject(name: string, options: RestoreOptions, user: string | null) {
 	const project = await loadProject(name);
-	if (project.isSelf) error(400, 'Dockit cannot restore its own project. Use restic directly.');
+	if (project.isSelf) error(400, 'Hamn cannot restore its own project. Use restic directly.');
 	if (!project.composeFile) error(400, 'Project has no compose file');
 	if (!options.files && options.volumes.length === 0) error(400, 'Nothing selected to restore');
 	const container = await readyContainer().catch((e) => error(400, e.message));
@@ -799,7 +801,7 @@ export async function restoreProject(name: string, options: RestoreOptions, user
 				for (const volume of options.volumes) await restore(volumePath(volume));
 			}
 			if (options.files) {
-				// the restored dockit.json and compose file decide which hooks there are
+				// the restored compose.meta.json and compose file decide which hooks there are
 				const restored = await loadProject(name);
 				hooks = projectHooks(restored);
 				withHooks = Object.keys(hooks).length > 0;

@@ -1,17 +1,17 @@
 import { isMap, parseDocument, YAMLMap, type Document } from 'yaml';
 
 /**
- * Dockit never changes the compose file of a project:
- * - its own settings live in `dockit.json` next to it: the project metadata on
+ * The app never changes the compose file of a project:
+ * - its own settings live in `compose.meta.json` next to it: the project metadata on
  *   top and one section per template, keyed by the template id
  *   (`{ "description": "…", "caddy": { "domains": […] }, "restic": { … } }`)
  * - changes to the compose setup (e.g. joining the caddy network) go into the
  *   compose override file, which `docker compose` merges on its own — the
- *   project keeps working without Dockit.
+ *   project keeps working without the app.
  *
  * Older projects are migrated when they are loaded, see `#lib/server/migrate`.
  */
-export const DOCKIT_FILE = 'dockit.json';
+export const CONFIG_FILE = 'compose.meta.json';
 
 /** In the order `docker compose` looks for them: only the first one found is used. */
 export const OVERRIDE_FILES = [
@@ -25,7 +25,7 @@ export const NEW_OVERRIDE_FILE = 'compose.override.yaml';
 
 export type Json = Record<string, unknown>;
 
-export interface DockitConfig {
+export interface ProjectConfig {
 	description?: string;
 	url?: string;
 	icon?: string;
@@ -37,27 +37,27 @@ export interface DockitConfig {
 export const isObject = (value: unknown): value is Json =>
 	!!value && typeof value === 'object' && !Array.isArray(value);
 
-/** Parses `dockit.json`. Throws when it is not a JSON object. */
-export function parseConfig(source: string): DockitConfig {
+/** Parses `compose.meta.json`. Throws when it is not a JSON object. */
+export function parseConfig(source: string): ProjectConfig {
 	const value: unknown = source.trim() ? JSON.parse(source) : {};
-	if (!isObject(value)) throw new Error(`${DOCKIT_FILE} is not a JSON object`);
+	if (!isObject(value)) throw new Error(`${CONFIG_FILE} is not a JSON object`);
 	return value;
 }
 
-/** Content of `dockit.json`, `null` = nothing to store (the file is removed). */
-export function stringifyConfig(config: DockitConfig): string | null {
+/** Content of `compose.meta.json`, `null` = nothing to store (the file is removed). */
+export function stringifyConfig(config: ProjectConfig): string | null {
 	const clean = Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined));
 	return Object.keys(clean).length ? JSON.stringify(clean, null, 2) + '\n' : null;
 }
 
 /** The settings of a template, `null` = none. */
-export function getSection(config: DockitConfig, id: string): Json | null {
+export function getSection(config: ProjectConfig, id: string): Json | null {
 	const value = config[id];
 	return isObject(value) ? value : null;
 }
 
 /** Sets (or removes with `null`) the settings of a template. */
-export function setSection(config: DockitConfig, id: string, value: Json | null): DockitConfig {
+export function setSection(config: ProjectConfig, id: string, value: Json | null): ProjectConfig {
 	const next = { ...config };
 	if (value) next[id] = value;
 	else delete next[id];

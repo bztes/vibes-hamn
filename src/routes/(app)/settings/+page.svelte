@@ -176,7 +176,7 @@
 	}
 </script>
 
-<svelte:head><title>Settings · Dockit</title></svelte:head>
+<svelte:head><title>Settings · Hamn</title></svelte:head>
 
 <PageHeader title="Settings">
 	{#snippet description()}
@@ -252,7 +252,7 @@
 				>
 			</div>
 			<Field label="From"
-				><Input bind:value={smtp.from} placeholder="Dockit <dockit@example.com>" /></Field
+				><Input bind:value={smtp.from} placeholder="Hamn <hamn@example.com>" /></Field
 			>
 			<div class="flex items-end pb-2">
 				<Switch bind:checked={smtp.secure} label="TLS" />
@@ -421,8 +421,8 @@
 	<Card title="System">
 		<dl class="grid gap-4 text-sm sm:grid-cols-3 lg:grid-cols-5">
 			<div>
-				<dt class="text-xs text-zinc-500">Dockit</dt>
-				<dd class="mt-0.5 font-medium">{__DOCKIT_VERSION__}</dd>
+				<dt class="text-xs text-zinc-500">Hamn</dt>
+				<dd class="mt-0.5 font-medium">{__APP_VERSION__}</dd>
 			</div>
 			<div>
 				<dt class="text-xs text-zinc-500">Docker engine</dt>
@@ -440,7 +440,7 @@
 				<dd class="mt-0.5 font-medium">{info.running} running / {info.containers}</dd>
 			</div>
 			<div>
-				<dt class="text-xs text-zinc-500">Dockit project</dt>
+				<dt class="text-xs text-zinc-500">Hamn project</dt>
 				<dd class="mt-0.5 font-medium">
 					{#if info.self}<span class="inline-flex items-center gap-1"
 							><ShieldCheck class="size-4 text-emerald-500" />{info.self}</span

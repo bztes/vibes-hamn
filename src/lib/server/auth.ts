@@ -9,7 +9,7 @@ import { hasTotp } from './totp';
 
 const scrypt = promisify(_scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
-export const SESSION_COOKIE = 'dockit_session';
+export const SESSION_COOKIE = 'hamn_session';
 const SESSION_DAYS = 30;
 
 export interface SessionUser {

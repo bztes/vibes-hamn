@@ -5,9 +5,9 @@ import {
 	parseConfig,
 	setSection,
 	stringifyConfig
-} from './dockit-config';
+} from './project-config';
 
-describe('dockit.json', () => {
+describe('compose.meta.json', () => {
 	it('drops unset values, an empty config is no file', () => {
 		expect(stringifyConfig({ description: undefined })).toBeNull();
 		expect(stringifyConfig(setSection({ url: 'https://a.dev' }, 'restic', {}))).toBe(

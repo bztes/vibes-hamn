@@ -216,7 +216,7 @@
 				size="xs"
 				variant={action === 'kill' ? 'danger-ghost' : 'outline'}
 				disabled={c.isSelf}
-				title={c.isSelf ? 'Dockit can not control its own containers' : undefined}
+				title={c.isSelf ? 'Hamn can not control its own containers' : undefined}
 				onclick={() => act(c, action)}><a.icon /> {a.label}</Button
 			>
 		{/each}

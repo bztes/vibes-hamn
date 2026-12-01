@@ -26,7 +26,7 @@ RUN pnpm install --frozen-lockfile --prod
 
 FROM ${NODE_IMAGE}
 WORKDIR /app
-# docker cli + compose plugin: Dockit talks to the host daemon through the socket
+# docker cli + compose plugin: Hamn talks to the host daemon through the socket
 COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { drizzle } from 'drizzle-orm/libsql';
 import { migrate } from 'drizzle-orm/libsql/migrator';
@@ -10,7 +10,17 @@ import { DATA_DIR } from '$app/env/private';
 export const dataDir = path.resolve(DATA_DIR);
 mkdirSync(dataDir, { recursive: true });
 
-const client = createClient({ url: `file:${path.join(dataDir, 'dockit.db')}` });
+const dbFile = path.join(dataDir, 'app.db');
+
+// databases from before the rename were called dockit.db
+const legacyFile = path.join(dataDir, 'dockit.db');
+if (!existsSync(dbFile) && existsSync(legacyFile)) {
+	for (const suffix of ['', '-wal', '-shm']) {
+		if (existsSync(legacyFile + suffix)) renameSync(legacyFile + suffix, dbFile + suffix);
+	}
+}
+
+const client = createClient({ url: `file:${dbFile}` });
 
 export const db = drizzle(client, { schema });
 
@@ -40,6 +50,6 @@ export async function logActivity(
 			.offset(1000);
 		if (rows[0]) await db.delete(schema.activity).where(lt(schema.activity.id, rows[0].id));
 	} catch (e) {
-		console.error('[dockit] failed to write activity', e);
+		console.error('failed to write activity', e);
 	}
 }

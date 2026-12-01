@@ -15,10 +15,10 @@ export interface RunOptions {
 }
 
 /**
- * The only variables child processes get from dockit's environment: what the docker CLI needs
+ * The only variables child processes get from the app's environment: what the docker CLI needs
  * to find its plugins, credentials and daemon (plus proxies and the ssh agent for builds).
  * Everything else is dropped because docker compose prefers shell variables over a project's
- * .env, so dockit's own variables (DATA_DIR, PORT, ...) would silently override its values.
+ * .env, so the app's own variables (DATA_DIR, PORT, ...) would silently override its values.
  */
 const PASS_ENV = [
 	'PATH',

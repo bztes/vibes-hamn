@@ -13,7 +13,7 @@ const b64 = (s: string) => Buffer.from(s).toString('base64');
 let dir: string;
 
 beforeEach(() => {
-	dir = mkdtempSync(path.join(os.tmpdir(), 'dockit-registries-'));
+	dir = mkdtempSync(path.join(os.tmpdir(), 'registries-'));
 	process.env.DOCKER_CONFIG = dir;
 	writeFileSync(
 		path.join(dir, 'config.json'),

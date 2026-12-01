@@ -140,7 +140,7 @@ export const testChannel = command(ChannelSchema, async (input) => {
 		await sendToChannel(channel, {
 			type: 'update_available',
 			project: null,
-			title: 'Dockit test notification',
+			title: 'Hamn test notification',
 			message: `If you can read this, the channel "${channel.name}" works. 🎉`
 		});
 	} catch (e) {

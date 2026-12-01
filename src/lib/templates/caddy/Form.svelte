@@ -29,8 +29,8 @@
 		Runs Caddy on ports 80 and 443 and creates the docker network
 		<code class="font-mono text-xs">{caddy.network}</code>. Every other project gets a
 		<span class="font-medium text-zinc-700 dark:text-zinc-300">Domains</span> tab to route domains
-		to its containers with automatic HTTPS. Dockit writes them to
-		<code class="font-mono text-xs">conf/dockit.caddy</code> and reloads Caddy;
+		to its containers with automatic HTTPS. Hamn writes them to
+		<code class="font-mono text-xs">conf/sites.caddy</code> and reloads Caddy;
 		<code class="font-mono text-xs">conf/Caddyfile</code> is yours for global options and further sites.
 	</p>
 </div>

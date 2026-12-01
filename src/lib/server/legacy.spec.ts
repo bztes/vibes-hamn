@@ -42,7 +42,7 @@ services:
 		const source =
 			'# app\nx-dockit:\n  description: x\n\nservices:\n  app:\n    image: nginx # web\n';
 		expect(removeLegacyBlock(source)).toBe('# app\n\nservices:\n  app:\n    image: nginx # web\n');
-		// like the example compose.yaml of Dockit: the comment right above the block
+		// like the example compose.yaml of the app: the comment right above the block
 		const example =
 			'# put me there\n# and so on\nx-dockit:\n  description: x\n\nservices:\n  app: {}\n';
 		expect(removeLegacyBlock(example)).toBe(

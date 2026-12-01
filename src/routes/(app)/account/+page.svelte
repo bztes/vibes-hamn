@@ -12,7 +12,7 @@
 	const me = $derived(await getMe());
 </script>
 
-<svelte:head><title>Account · Dockit</title></svelte:head>
+<svelte:head><title>Account · Hamn</title></svelte:head>
 
 <PageHeader title="Account">
 	{#snippet description()}

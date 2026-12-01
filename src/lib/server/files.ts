@@ -210,7 +210,7 @@ export async function uploadFile(
 	if (existing && !existing.isFile()) error(409, `${clean} exists and is not a file`);
 	await fs(() => mkdir(path.dirname(abs), { recursive: true }));
 	// write next to the target first, so a failed upload does not destroy the old file
-	const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.dockit-upload-${Date.now()}`);
+	const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.upload-${Date.now()}`);
 	try {
 		await fs(() =>
 			pipeline(

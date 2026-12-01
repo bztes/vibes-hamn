@@ -130,7 +130,7 @@
 	}
 </script>
 
-<svelte:head><title>Notifications · Dockit</title></svelte:head>
+<svelte:head><title>Notifications · Hamn</title></svelte:head>
 
 <PageHeader
 	title="Notifications"

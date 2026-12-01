@@ -124,7 +124,7 @@
 
 <Card
 	title="Backup settings"
-	description="The project folder and its volumes are backed up incrementally with restic. Stored in dockit.json."
+	description="The project folder and its volumes are backed up incrementally with restic. Stored in compose.meta.json."
 >
 	<div class="grid gap-5">
 		<StaleDraft draft={unsaved} what="The backup settings" ondiscard={() => (form = fields())} />

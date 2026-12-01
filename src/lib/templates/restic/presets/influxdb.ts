@@ -1,7 +1,7 @@
 import { DUMPS_DIR, exec, noDump, waitFor, type PresetDef } from './shared';
 
 /** `influx backup` writes a folder: it is made in the container and copied out */
-const tmp = '/tmp/dockit-backup';
+const tmp = '/tmp/backup-dump';
 const login =
 	'export INFLUX_TOKEN="${INFLUX_TOKEN:-$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN}"; [ -n "$INFLUX_TOKEN" ] || { echo "Set INFLUX_TOKEN to an operator token"; exit 1; }';
 

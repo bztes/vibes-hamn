@@ -121,7 +121,7 @@
 
 	<Card
 		title={files.composeFile}
-		description="Yours: Dockit keeps its settings in dockit.json and its changes in the compose override file."
+		description="Yours: Hamn keeps its settings in compose.meta.json and its changes in the compose override file."
 	>
 		{#snippet actions()}<FileCode class="size-4 text-zinc-400" />{/snippet}
 		<CodeEditor bind:value={compose} invalid={!!problem} onsave={() => save(false)} />

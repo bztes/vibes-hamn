@@ -6,7 +6,7 @@ import { listContainers } from './docker.js';
 import { parseLines, runOk } from './exec.js';
 
 // /proc/loadavg, /proc/stat and /proc/meminfo are not namespaced, so inside the
-// Dockit container these numbers describe the host.
+// app container these numbers describe the host.
 
 const INTERVAL = 2_000;
 const HISTORY = 60;

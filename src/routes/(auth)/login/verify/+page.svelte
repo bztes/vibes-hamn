@@ -9,7 +9,7 @@
 	let recovery = $state(false);
 </script>
 
-<svelte:head><title>Two-factor authentication · Dockit</title></svelte:head>
+<svelte:head><title>Two-factor authentication · Hamn</title></svelte:head>
 
 <h1 class="text-lg font-semibold">Two-factor authentication</h1>
 <p class="mt-1 mb-6 text-sm text-zinc-500">

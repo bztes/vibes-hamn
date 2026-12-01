@@ -100,7 +100,8 @@
 	async function remove(set: string) {
 		const ok = await confirm({
 			title: `Remove the hooks of ${set}?`,
-			description: 'Its scripts are removed from dockit.json. Existing dumps in .backup are kept.',
+			description:
+				'Its scripts are removed from compose.meta.json. Existing dumps in .backup are kept.',
 			confirmLabel: 'Remove',
 			danger: true
 		});
@@ -194,7 +195,7 @@
 		{#if problem}<ErrorOutput text={problem} />{/if}
 
 		<p class="text-xs text-zinc-500">
-			Stored in <code class="font-mono">dockit.json</code>. The scripts run with
+			Stored in <code class="font-mono">compose.meta.json</code>. The scripts run with
 			<code class="font-mono">sh -e</code> in the project folder. Dumps go to
 			<code class="font-mono">.backup/</code> and are backed up with the project files; post-restore hooks
 			run when the project files are restored.

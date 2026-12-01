@@ -6,7 +6,7 @@ describe('childEnv', () => {
 		delete process.env.DATA_DIR;
 	});
 
-	it("drops dockit's own variables so they can't override a project's .env", async () => {
+	it("drops the app's own variables so they can't override a project's .env", async () => {
 		process.env.DATA_DIR = '/data';
 		const env = childEnv();
 		expect(env.DATA_DIR).toBeUndefined();

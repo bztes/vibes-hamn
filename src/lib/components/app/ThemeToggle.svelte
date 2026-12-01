@@ -10,7 +10,7 @@
 		dark = !dark;
 		document.documentElement.classList.toggle('dark', dark);
 		try {
-			localStorage.setItem('dockit-theme', dark ? 'dark' : 'light');
+			localStorage.setItem('hamn-theme', dark ? 'dark' : 'light');
 		} catch {
 			/* ignore */
 		}

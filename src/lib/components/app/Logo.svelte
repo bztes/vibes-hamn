@@ -9,6 +9,6 @@
 		class={[
 			'font-semibold tracking-tight text-zinc-900 dark:text-white',
 			size === 'lg' ? 'text-2xl' : 'text-lg'
-		]}>Dockit</span
+		]}>Hamn</span
 	>
 </span>
