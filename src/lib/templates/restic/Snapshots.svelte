@@ -19,14 +19,12 @@
 		dir,
 		enabled,
 		canRestore,
-		hooks,
 		resticProject
 	}: {
 		name: string;
 		dir: string;
 		enabled: boolean;
 		canRestore: boolean;
-		hooks: boolean;
 		/** project that runs restic, its Restic tab removes locks */
 		resticProject: string | null;
 	} = $props();
@@ -309,8 +307,7 @@
 			/>
 			<Alert size="sm"
 				>The project is taken down and the selected data is overwritten with the snapshot. A running
-				project is started again afterwards.{#if hooks && files}
-					The post-restore hooks run first, with only the services with hooks started.{/if}
+				project is started again afterwards.
 			</Alert>
 		</div>
 	{/if}

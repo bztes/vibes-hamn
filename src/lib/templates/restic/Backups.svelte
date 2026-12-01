@@ -5,7 +5,6 @@
 	import ErrorOutput from '#lib/components/ui/ErrorOutput.svelte';
 	import { getBackup } from './restic.remote';
 	import BackupSettings from './BackupSettings.svelte';
-	import Hooks from './Hooks.svelte';
 	import Snapshots from './Snapshots.svelte';
 
 	let { name }: { name: string } = $props();
@@ -13,7 +12,7 @@
 	const backup = $derived(await getBackup(name));
 	const restic = $derived(backup.restic);
 	// re-mount the editor whenever the stored settings change
-	const key = $derived(JSON.stringify([backup.settings, backup.volumes]));
+	const key = $derived(JSON.stringify([backup.settings, backup.volumes, backup.services]));
 </script>
 
 <div class="grid gap-5">
@@ -50,6 +49,15 @@
 			with it.
 		</Alert>
 	{/if}
+	{#if backup.legacyHooks}
+		<Alert tone="warning" size="sm" title="Backup hooks are no longer run">
+			This project has backup hooks in <code class="font-mono text-xs">compose.meta.json</code>.
+			Instead, its databases are stopped during backups and their volumes are backed up again; check
+			the services below. The hooks are removed when you save the backup settings. Older snapshots
+			hold database dumps in <code class="font-mono text-xs">.backup/</code>: after restoring one,
+			load its dump by hand.
+		</Alert>
+	{/if}
 	{#if backup.parseError}
 		<p class="text-sm text-red-600 dark:text-red-400">
 			The compose file could not be parsed: {backup.parseError}
@@ -60,14 +68,12 @@
 				{name}
 				settings={backup.settings}
 				volumes={backup.volumes}
+				services={backup.services}
 				dir={backup.dir}
 				repositories={backup.repositories}
 				folderOnly={backup.isRestic}
 			/>
 		{/key}
-		{#if !backup.isRestic}
-			<Hooks {name} sets={backup.hooks.sets} candidates={backup.hooks.candidates} />
-		{/if}
 		{#if restic.state === 'ready'}
 			<!-- the repository can be slow or unreachable: don't hold back the settings -->
 			<svelte:boundary>
@@ -76,7 +82,6 @@
 					dir={backup.dir}
 					enabled={backup.settings !== null}
 					canRestore={!backup.isSelf && !backup.isRestic}
-					hooks={Object.keys(backup.hooks.sets).length > 0}
 					resticProject={restic.project}
 				/>
 				{#snippet pending()}

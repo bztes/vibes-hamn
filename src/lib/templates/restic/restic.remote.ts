@@ -5,16 +5,13 @@ import { logActivity } from '#lib/server/db/index.js';
 import { NAME_RE } from '#lib/server/projects.js';
 import { getFiles } from '#lib/remote/projects.remote.js';
 import {
-	addProjectHooks,
 	backupProject,
 	checkProjectExclude,
 	forgetSnapshot,
 	projectSnapshots,
 	readProjectBackup,
-	removeProjectHooks,
 	restoreProject,
 	saveProjectBackup,
-	saveProjectHooks,
 	maintainRepository,
 	readRepositoriesInfo,
 	saveRepository,
@@ -23,14 +20,14 @@ import {
 	errorMessage
 } from './restic.server';
 import { REPOSITORY_NAME } from './restic';
-import { PHASES } from './hooks';
-import { PRESETS } from './presets';
+import { SERVICE_MODES } from './freeze';
 
 const projectName = v.pipe(v.string(), v.regex(NAME_RE, 'Invalid project name'));
 const keep = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 /** a profile of profiles.yaml (checked against the file on the server) */
 const repositoryName = v.pipe(v.string(), v.regex(REPOSITORY_NAME, 'Invalid repository'));
 const lines = v.array(v.pipe(v.string(), v.trim(), v.nonEmpty()));
+const serviceName = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Invalid service'));
 
 export const getBackup = query(projectName, async (name) => {
 	requireUser();
@@ -63,7 +60,8 @@ export const saveBackup = command(
 				exclude: lines,
 				excludeVolumes: lines,
 				beforeUpdate: v.boolean(),
-				repositories: v.pipe(v.array(repositoryName), v.minLength(1, 'Choose a repository'))
+				repositories: v.pipe(v.array(repositoryName), v.minLength(1, 'Choose a repository')),
+				services: v.record(serviceName, v.picklist(SERVICE_MODES))
 			})
 		)
 	}),
@@ -118,70 +116,6 @@ export const restoreSnapshot = command(
 		const job = await restoreProject(name, options, me.username);
 		void getFiles(name).refresh();
 		return { jobId: job.id };
-	}
-);
-
-const serviceName = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Invalid service'));
-
-/** Refreshes the backup and logs a change of the hooks. */
-async function hooksChange(
-	name: string,
-	change: Promise<{ changed: boolean; error: string | null }>,
-	message: string
-) {
-	const { changed, error } = await change;
-	void getBackup(name).refresh();
-	if (changed) {
-		void getFiles(name).refresh();
-		await logActivity({ project: name, type: 'edit', message });
-	}
-	return { error };
-}
-
-export const addHooks = command(
-	v.object({ name: projectName, service: serviceName, preset: v.picklist(PRESETS) }),
-	async ({ name, service, preset }) => {
-		const me = requireUserCommand();
-		return hooksChange(
-			name,
-			addProjectHooks(name, service, preset),
-			`Backup hooks for ${service} added by ${me.username}`
-		);
-	}
-);
-
-export const saveHooks = command(
-	v.object({
-		name: projectName,
-		set: serviceName,
-		scripts: v.partial(
-			v.object(
-				Object.fromEntries(PHASES.map((p) => [p, v.string()])) as Record<
-					(typeof PHASES)[number],
-					v.StringSchema<undefined>
-				>
-			)
-		)
-	}),
-	async ({ name, set, scripts }) => {
-		const me = requireUserCommand();
-		return hooksChange(
-			name,
-			saveProjectHooks(name, set, scripts),
-			`Backup hooks of ${set} edited by ${me.username}`
-		);
-	}
-);
-
-export const removeHooks = command(
-	v.object({ name: projectName, set: serviceName }),
-	async ({ name, set }) => {
-		const me = requireUserCommand();
-		return hooksChange(
-			name,
-			removeProjectHooks(name, set),
-			`Backup hooks of ${set} removed by ${me.username}`
-		);
 	}
 );
 

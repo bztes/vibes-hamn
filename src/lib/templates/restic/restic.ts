@@ -1,5 +1,12 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify } from 'yaml';
-import { DUMPS_DIR, hookCommand, phaseScripts, type Hooks, type Phase } from './hooks';
+import {
+	freezeScript,
+	isDatabaseImage,
+	readServiceModes,
+	resumeScript,
+	WARMUP_TAG,
+	type ServiceModes
+} from './freeze';
 
 /**
  * Backup settings of a project live in the `restic` section of its
@@ -12,7 +19,8 @@ import { DUMPS_DIR, hookCommand, phaseScripts, type Hooks, type Phase } from './
  *     "schedule": "daily",
  *     "exclude": ["/logs", "*.tmp"],
  *     "exclude-volumes": ["app_cache"],
- *     "before-update": true
+ *     "before-update": true,
+ *     "services": { "db": "stop", "cache": "pause" }
  *   }
  */
 export interface ResticSettings {
@@ -26,9 +34,11 @@ export interface ResticSettings {
 	beforeUpdate: boolean;
 	/**
 	 * repositories (profiles of profiles.yaml) the project is backed up to, in the order of the
-	 * backups. The first one runs the schedule and the hooks, the others follow it.
+	 * backups. The first one runs the schedule, the others follow it.
 	 */
 	repositories: string[];
+	/** services paused or stopped during backups (see `freeze.ts`) */
+	services: ServiceModes;
 }
 
 export const DEFAULT_SETTINGS: ResticSettings = {
@@ -36,7 +46,8 @@ export const DEFAULT_SETTINGS: ResticSettings = {
 	exclude: [],
 	excludeVolumes: [],
 	beforeUpdate: true,
-	repositories: ['default']
+	repositories: ['default'],
+	services: {}
 };
 
 /** the repository of the restic project when it was created */
@@ -50,7 +61,7 @@ export const CONFIG_DIR = '/resticprofile';
 const SCHEDULE_LOG = '/proc/1/fd/1';
 const LOCK_WAIT = '2h';
 
-import { overrideString, parseYamlMap, type Json } from '#lib/project-config.js';
+import { isObject, overrideString, parseYamlMap, type Json } from '#lib/project-config.js';
 
 const strings = (value: unknown) =>
 	(Array.isArray(value) ? value : typeof value === 'string' ? [value] : [])
@@ -67,7 +78,56 @@ export function readRestic(section: Json | null): ResticSettings | null {
 		exclude: strings(section.exclude),
 		excludeVolumes: strings(section['exclude-volumes']),
 		beforeUpdate: section['before-update'] === true,
-		repositories: repositories.length ? repositories : [DEFAULT_REPOSITORY]
+		repositories: repositories.length ? repositories : [DEFAULT_REPOSITORY],
+		services: readServiceModes(section.services)
+	};
+}
+
+/** Docker names of the named volumes of a compose service (external ones are not ours). */
+function serviceVolumes(compose: Json, service: string, composeName: string) {
+	const top = isObject(compose.volumes) ? compose.volumes : {};
+	const def = isObject(compose.services) ? compose.services[service] : null;
+	const mounts = isObject(def) && Array.isArray(def.volumes) ? def.volumes : [];
+	return mounts.flatMap((m) => {
+		const source =
+			typeof m === 'string'
+				? m.split(':')[0]
+				: isObject(m) && m.type === 'volume'
+					? m.source
+					: null;
+		if (typeof source !== 'string' || !(source in top)) return [];
+		const volume = isObject(top[source]) ? top[source] : {};
+		if (volume.external) return [];
+		return [typeof volume.name === 'string' ? volume.name : `${composeName}_${source}`];
+	});
+}
+
+/**
+ * Settings of a project with backup hooks of an older version, which dumped databases and
+ * excluded their volumes from the backup. The hooks don't run anymore: the database services
+ * with hooks are stopped instead (unless they have a mode) and their volumes backed up again.
+ */
+export function withoutLegacyHooks(
+	settings: ResticSettings,
+	hooked: string[],
+	compose: Json | null,
+	composeName: string
+): ResticSettings {
+	if (!compose || !isObject(compose.services)) return settings;
+	const services = compose.services;
+	const databases = hooked.filter((name) => {
+		const def = services[name];
+		return isObject(def) && typeof def.image === 'string' && isDatabaseImage(def.image);
+	});
+	if (!databases.length) return settings;
+	const volumes = new Set(databases.flatMap((name) => serviceVolumes(compose, name, composeName)));
+	return {
+		...settings,
+		excludeVolumes: settings.excludeVolumes.filter((v) => !volumes.has(v)),
+		services: {
+			...Object.fromEntries(databases.map((name) => [name, 'stop' as const])),
+			...settings.services
+		}
 	};
 }
 
@@ -82,6 +142,8 @@ export function resticSection(settings: ResticSettings | null): Json | null {
 	// only the default repository: nothing stored, like before there were several
 	const repos = settings.repositories;
 	if (!(repos.length === 1 && repos[0] === DEFAULT_REPOSITORY)) section.repositories = repos;
+	const services = Object.entries(settings.services).sort(([a], [b]) => a.localeCompare(b));
+	if (services.length) section.services = Object.fromEntries(services);
 	return section;
 }
 
@@ -90,16 +152,20 @@ function profileName(project: string) {
 	return `project-${project}`;
 }
 
-/** Profile of a project for one repository. The default repository keeps the plain name. */
-export function projectProfile(project: string, repository: string) {
-	const name = profileName(project);
-	return repository === DEFAULT_REPOSITORY ? name : `${name}@${repository}`;
-}
+/** A profile for one repository. The default repository keeps the plain name. */
+const atRepository = (name: string, repository: string) =>
+	repository === DEFAULT_REPOSITORY ? name : `${name}@${repository}`;
+
+/** Profile of a project for one repository. */
+export const projectProfile = (project: string, repository: string) =>
+	atRepository(profileName(project), repository);
+
+/** Profile of the warm-up backups of a project (see `freeze.ts`). */
+export const warmupProfile = (project: string, repository: string) =>
+	atRepository(`warmup-${project}`, repository);
 
 /** Profile that prunes a repository on a schedule. */
-export function pruneProfile(repository: string) {
-	return repository === DEFAULT_REPOSITORY ? 'prune' : `prune@${repository}`;
-}
+export const pruneProfile = (repository: string) => atRepository('prune', repository);
 
 /** Password file of a repository (in `conf/`). */
 export function passwordFile(repository: string) {
@@ -227,23 +293,13 @@ export function excludeChecker(dir: string, patterns: string[]) {
 export interface ProfileSource {
 	project: string;
 	dir: string;
+	/** name of the compose project, its containers are paused / stopped by their labels */
+	composeName: string;
 	/** volumes of the project that exist (exclusions not applied yet) */
 	volumes: string[];
 	settings: ResticSettings;
-	hooks: Hooks;
 	/** the repositories of the settings that exist, the first one runs the schedule */
 	repositories: string[];
-}
-
-/** unfinished dumps of the hooks */
-const DUMP_EXCLUDES = [`/${DUMPS_DIR}/*.tmp`];
-
-/** resticprofile run hooks of a phase (none = `undefined`). */
-function runHooks(source: ProfileSource, phase: Phase) {
-	const scripts = phaseScripts(source.hooks, phase);
-	return scripts.length
-		? scripts.map((s) => hookCommand(source.dir, phase, s.name, s.script))
-		: undefined;
 }
 
 /** Sources of a project's backup: the project folder and its volumes. */
@@ -253,59 +309,103 @@ function backupSources(source: ProfileSource) {
 }
 
 /**
- * `conf/projects.yaml`: one profile per backed up project and repository. The profile
- * of the first repository has the schedule and the hooks; after its backup it runs
- * the backups to the other repositories, so the dumps of the hooks are made once.
+ * A resticprofile command in a run hook. `noLock`: the profile's lock is already held by the
+ * profile that runs the hook (the backups to the other repositories of a project).
  */
-export function projectProfiles(sources: ProfileSource[]) {
+const resticprofileCommand = (profile: string, command: string, noLock = false) =>
+	`resticprofile --no-ansi ${noLock ? '--no-lock' : `--lock-wait ${LOCK_WAIT}`} -c ${CONFIG_DIR}/profiles.yaml -n ${profile} ${command}`;
+
+/**
+ * The run hooks of a backup that pauses / stops services (see `freeze.ts`): warm-up backup,
+ * pause / stop, (backup), resume and forget the warm-up snapshot. `after` runs once the
+ * services run again. `warmup: false` (append-only repository, where the warm-up snapshot
+ * could not be forgotten): the services are down for the whole backup.
+ */
+function freezeHooks(s: ProfileSource, repository: string, after: string[], warmup: boolean) {
+	const freeze = freezeScript(s.project, s.composeName, s.settings.services);
+	const resume = resumeScript(s.project);
+	if (!warmup) {
+		return {
+			'run-before': [freeze],
+			'run-after': [resume, ...after],
+			'run-after-fail': [resume],
+			'run-finally': [resume]
+		};
+	}
+	const profile = warmupProfile(s.project, repository);
+	// warm-up profiles have no lock: the profile of the backup holds its own until the end
+	const forget =
+		`${resticprofileCommand(profile, `forget -q --tag ${projectTag(s.project)},${WARMUP_TAG} --unsafe-allow-remove-all`)}` +
+		` || echo 'Could not forget the warm-up snapshot, the next backup does'`;
+	return {
+		'run-before': [
+			`echo '--- warm-up backup, the services keep running'\n${resticprofileCommand(profile, 'backup')}` +
+				` || echo 'The warm-up backup failed, the backup continues'`,
+			freeze
+		],
+		'run-after': [resume, forget, ...after],
+		'run-after-fail': [resume, forget],
+		// in case a run-after command failed before the services were resumed
+		'run-finally': [resume]
+	};
+}
+
+/**
+ * `conf/projects.yaml`: one profile per backed up project and repository. The profile
+ * of the first repository has the schedule; after its backup it runs the backups to
+ * the other repositories. With paused / stopped services, each of them first runs a
+ * warm-up backup with the `warmup-` profile of its repository (not on the `appendOnly`
+ * repositories), and all profiles of the project share one lock.
+ */
+export function projectProfiles(sources: ProfileSource[], appendOnly: string[] = []) {
 	const config: Json = { version: '1', global: { scheduler: 'crond' } };
 	for (const s of [...sources].sort((a, b) => a.project.localeCompare(b.project))) {
 		const [primary, ...others] = s.repositories;
 		if (!primary) continue;
 		const tag = [projectTag(s.project)];
-		const backupOf = (): Json => ({
-			source: backupSources(s),
-			exclude: resolveExclude(s.dir, [...s.settings.exclude, ...DUMP_EXCLUDES]),
-			tag
-		});
+		const freeze = Object.keys(s.settings.services).length > 0;
+		const source = backupSources(s);
+		const exclude = resolveExclude(s.dir, s.settings.exclude);
 		// by tag, not by path: excluding a volume must not orphan the older snapshots
 		const retention = () => ({ path: false, tag, 'group-by': 'tags' });
 
-		const backup = backupOf();
-		const chained = others.map(
-			(r) =>
-				`resticprofile --no-ansi --lock-wait ${LOCK_WAIT} -c ${CONFIG_DIR}/profiles.yaml -n ${projectProfile(s.project, r)} backup`
-		);
-		const after = [...chained, ...(runHooks(s, 'post-backup') ?? [])];
-		const hooks = {
-			'run-before': runHooks(s, 'pre-backup'),
-			'run-after': after.length ? after : undefined,
-			'run-after-fail': runHooks(s, 'backup-failed')
-		};
-		for (const [key, value] of Object.entries(hooks)) if (value) backup[key] = value;
-		if (s.settings.schedule) {
-			backup.schedule = s.settings.schedule;
-			backup['schedule-permission'] = 'system';
-			backup['schedule-lock-wait'] = LOCK_WAIT;
-			backup['schedule-log'] = SCHEDULE_LOG;
-		}
-		config[projectProfile(s.project, primary)] = {
-			inherit: primary,
-			backup,
-			retention: retention()
-		};
-		for (const r of others) {
-			config[projectProfile(s.project, r)] = {
-				inherit: r,
-				backup: backupOf(),
-				retention: retention()
-			};
+		for (const r of s.repositories) {
+			const isPrimary = r === primary;
+			const name = projectProfile(s.project, r);
+			const backup: Json = { source, exclude, tag };
+			const profile: Json = { inherit: r };
+			// the first repository runs the others
+			// (inside its run-after, so they run while it holds the project's lock)
+			const after = isPrimary
+				? others.map((o) => resticprofileCommand(projectProfile(s.project, o), 'backup', freeze))
+				: [];
+			if (freeze) {
+				const warmup = !appendOnly.includes(r);
+				if (warmup) {
+					config[warmupProfile(s.project, r)] = {
+						inherit: r,
+						backup: { source, exclude, tag: [...tag, WARMUP_TAG] },
+						// forgotten right after the backup
+						retention: { 'after-backup': false }
+					};
+				}
+				Object.assign(backup, freezeHooks(s, r, after, warmup));
+				// one backup of a project at a time: they share the state of the paused services
+				profile.lock = `/tmp/resticprofile-${profileName(s.project)}.lock`;
+			} else if (after.length) backup['run-after'] = after;
+			if (isPrimary && s.settings.schedule) {
+				backup.schedule = s.settings.schedule;
+				backup['schedule-permission'] = 'system';
+				backup['schedule-lock-wait'] = LOCK_WAIT;
+				backup['schedule-log'] = SCHEDULE_LOG;
+			}
+			config[name] = { ...profile, backup, retention: retention() };
 		}
 	}
 	return (
 		'# Generated by Hamn from the backup settings of the projects (restic in compose.meta.json).\n' +
 		'# Do not edit — your own settings go into profiles.yaml.\n' +
-		stringify(config, { aliasDuplicateObjects: false })
+		stringify(config, { aliasDuplicateObjects: false, lineWidth: 0 })
 	);
 }
 

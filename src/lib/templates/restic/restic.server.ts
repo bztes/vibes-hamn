@@ -31,20 +31,7 @@ import {
 import { renameGeneratedFile } from '#lib/server/legacy.js';
 import type { ServerTemplate } from '#lib/server/templates.js';
 import type { ResticValues } from './index';
-import {
-	addHooks,
-	hookCandidates,
-	hookCommand,
-	hookedServices,
-	hooksSection,
-	phaseScripts,
-	readHooks,
-	HOOKS_SECTION,
-	type HookSet,
-	type Hooks,
-	type Phase
-} from './hooks';
-import type { Preset } from './presets';
+import { WARMUP_TAG } from './freeze';
 import {
 	projectProfiles,
 	envValue,
@@ -74,7 +61,8 @@ import {
 	type RepositoryConfig,
 	type RepositorySettings,
 	type ResticSettings,
-	type Snapshot
+	type Snapshot,
+	withoutLegacyHooks
 } from './restic';
 
 /**
@@ -83,11 +71,11 @@ import {
  * user; the backup settings of all projects (`restic` in `compose.meta.json`) are written
  * to `conf/projects.yaml` and scheduled with `resticprofile schedule --all`.
  * Scheduled backups run without the app, manual ones and restores are started
- * by the app with `docker exec`. The container has the docker CLI and socket for
- * the backup hooks.
+ * by the app with `docker exec`. The container has the docker CLI and socket to
+ * pause and stop services during backups.
  */
 const RESTIC_IMAGE = 'creativeprojects/resticprofile:0.33.1';
-/** provides the docker CLI for the hooks (a static binary) */
+/** provides the docker CLI to pause and stop services (a static binary) */
 const DOCKER_CLI_IMAGE = 'docker:28-cli';
 const REPOSITORY = 'creativeprojects/resticprofile';
 const CONF_DIR = 'conf';
@@ -120,13 +108,16 @@ function isResticProject(project: ProjectInfo) {
 	return project.template === 'restic' && existsSync(path.join(project.dir, CONF_DIR, MAIN_FILE));
 }
 
+/** Backup hooks of older versions: no longer run, removed with the next save of the settings. */
+const LEGACY_HOOKS_SECTION = 'restic-hooks';
+
 /** Backup settings of a project, `null` = not backed up. */
 function projectSettings(project: ProjectInfo) {
-	return readRestic(getSection(project.config, 'restic'));
-}
-
-function projectHooks(project: ProjectInfo) {
-	return readHooks(getSection(project.config, HOOKS_SECTION));
+	const settings = readRestic(getSection(project.config, 'restic'));
+	const hooks = getSection(project.config, LEGACY_HOOKS_SECTION);
+	return settings && hooks
+		? withoutLegacyHooks(settings, Object.keys(hooks), project.compose, project.composeName)
+		: settings;
 }
 
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -146,6 +137,17 @@ function repositoryNamesIn(text: string) {
 	} catch {
 		// a broken file: the backups keep going to the default repository
 		return [DEFAULT_REPOSITORY];
+	}
+}
+
+/** Names of the append-only repositories (no retention) in the text of `profiles.yaml`. */
+function appendOnlyIn(text: string) {
+	try {
+		return readRepositories(text)
+			.filter((r) => !r.retention)
+			.map((r) => r.name);
+	} catch {
+		return [];
 	}
 }
 
@@ -295,35 +297,28 @@ async function writeIfChanged(file: string, content: string) {
 	await writeFile(file, content);
 }
 
-interface ProjectState {
-	project: ProjectInfo;
-	settings: ResticSettings | null;
-	hooks: Hooks;
-}
-
-function projectStates(projects: ProjectInfo[]): ProjectState[] {
-	return projects.map((project) => ({
-		project,
-		settings: projectSettings(project),
-		hooks: projectHooks(project)
-	}));
-}
-
-async function profileSources(states: ProjectState[], resticProject: string, names: string[]) {
-	const candidates = states.flatMap(({ project, settings, hooks }) =>
-		settings ? [{ project, settings, hooks }] : []
-	);
+async function profileSources(projects: ProjectInfo[], resticProject: string, names: string[]) {
+	const candidates = projects.flatMap((project) => {
+		const settings = projectSettings(project);
+		return settings ? [{ project, settings }] : [];
+	});
 	if (candidates.length === 0) return [];
 	const volumes = await volumesByProject(candidates.map((c) => c.project));
-	// the restic project: only its folder (conf/), its volumes are the cache and the docker CLI
-	return candidates.map(({ project, settings, hooks }): ProfileSource => {
+	// the restic project: only its folder (conf/), its volumes are the cache and the docker
+	// CLI, and it must not pause itself
+	return candidates.map(({ project, settings }): ProfileSource => {
 		const own = project.name === resticProject;
+		// services removed from the compose file keep their mode in the settings
+		const existing = new Set(project.services.map((s) => s.name));
+		const services = Object.fromEntries(
+			Object.entries(settings.services).filter(([name]) => !own && existing.has(name))
+		);
 		return {
 			project: project.name,
 			dir: project.dir,
+			composeName: project.composeName,
 			volumes: own ? [] : (volumes.get(project.name) ?? []),
-			settings,
-			hooks: own ? {} : hooks,
+			settings: { ...settings, services },
 			repositories: validRepositories(settings, names)
 		};
 	});
@@ -337,7 +332,8 @@ async function doSync(): Promise<string | null> {
 	if (!dir || !restic.project) return null;
 	const main = await readMainFile(dir);
 	const profiles = projectProfiles(
-		await profileSources(projectStates(projects), restic.project, repositoryNamesIn(main))
+		await profileSources(projects, restic.project, repositoryNamesIn(main)),
+		appendOnlyIn(main)
 	);
 	await renameGeneratedFile(path.join(dir, CONF_DIR), MAIN_FILE, 'dockit.yaml', PROFILES_FILE);
 	await writeIfChanged(path.join(dir, CONF_DIR, PROFILES_FILE), profiles);
@@ -418,7 +414,7 @@ function resticCompose(projectsRoot: string, dockerRoot: string, repository: str
       - ${projectsRoot}:${projectsRoot}
       - ${dockerRoot}/volumes:${VOLUMES_DIR}${repo ? `\n      # the repository\n      - ${repo}:${repo}` : ''}
       - cache:/root/.cache/restic
-      # the backup hooks run commands in the services with docker exec
+      # pauses and stops services during backups
       - \${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - docker-cli:/usr/local/bin:ro
 
@@ -453,7 +449,7 @@ RESTIC_REST_PASSWORD=${envValue(rest.password)}
 	return `# Timezone of the backup schedules
 TZ=${process.env.TZ || 'Etc/UTC'}
 
-# Docker socket on this host, for the backup hooks (rootless: /run/user/<uid>/docker.sock)
+# Docker socket on this host, to pause and stop services during backups (rootless: /run/user/<uid>/docker.sock)
 DOCKER_SOCKET=${envValue(socket)}
 
 ${credentials}`;
@@ -557,93 +553,32 @@ export async function readProjectBackup(name: string) {
 		repositoryNames()
 	]);
 	const isRestic = restic.project === project.name;
-	const hooks = projectHooks(project);
 	return {
 		restic,
 		settings: projectSettings(project),
 		parseError: project.parseError,
 		volumes: isRestic ? [] : volumes,
+		/** the services, to pause or stop them during backups */
+		services: isRestic ? [] : project.services.map(({ name, image }) => ({ name, image })),
 		dir: project.dir,
 		isSelf: project.isSelf,
-		/** the restic project itself: folder only, no hooks, restored by hand */
+		/** the restic project itself: folder only, restored by hand */
 		isRestic,
 		/** the repositories a project can be backed up to, `default` first */
 		repositories,
-		hooks: {
-			sets: hooks,
-			candidates: project.compose ? hookCandidates(project.compose, hooks) : []
-		}
+		/** backup hooks of an older version, which are not run anymore */
+		legacyHooks: getSection(project.config, LEGACY_HOOKS_SECTION) !== null
 	};
-}
-
-/** Writes the edited hooks (and settings). An error of the edit is returned, not thrown. */
-async function editHooks(
-	name: string,
-	edit: (
-		hooks: Hooks,
-		project: ProjectInfo,
-		settings: ResticSettings | null
-	) => { hooks: Hooks; settings?: ResticSettings | null }
-) {
-	const project = await loadProject(name);
-	const sources = await readSources(project);
-	const restic = await getRestic();
-	if (restic.project === name) {
-		return { changed: false, error: 'The restic project has no backup hooks.' };
-	}
-	let next: ReturnType<typeof edit>;
-	try {
-		next = edit(
-			readHooks(getSection(sources.config, HOOKS_SECTION)),
-			project,
-			readRestic(getSection(sources.config, 'restic'))
-		);
-	} catch (e) {
-		return { changed: false, error: errorMessage(e) };
-	}
-	let config = setSection(sources.config, HOOKS_SECTION, hooksSection(next.hooks));
-	if (next.settings !== undefined)
-		config = setSection(config, 'restic', resticSection(next.settings));
-	if (JSON.stringify(config) === JSON.stringify(sources.config))
-		return { changed: false, error: null };
-	await saveSources(project, sources, { config });
-	return { changed: true, error: await syncRestic() };
-}
-
-/**
- * Adds the hooks of a preset for a service. The raw files of a database are
- * not needed in the backup anymore: its volumes are excluded.
- */
-export function addProjectHooks(name: string, service: string, preset: Preset) {
-	return editHooks(name, (hooks, project, settings) => {
-		if (!project.compose) throw new Error(project.parseError ?? 'The compose file is invalid');
-		const added = addHooks(project.compose, hooks, service, project.composeName, preset);
-		if (!settings || !added.volumes.length) return { hooks: added.hooks };
-		const excludeVolumes = [...new Set([...settings.excludeVolumes, ...added.volumes])].sort();
-		return { hooks: added.hooks, settings: { ...settings, excludeVolumes } };
-	});
-}
-
-/** Replaces the scripts of a set of hooks. */
-export function saveProjectHooks(name: string, set: string, scripts: HookSet) {
-	return editHooks(name, (hooks) => {
-		if (!(set in hooks)) throw new Error(`There are no hooks for ${set}`);
-		return { hooks: { ...hooks, [set]: scripts } };
-	});
-}
-
-/** Removes a set of hooks. */
-export function removeProjectHooks(name: string, set: string) {
-	return editHooks(name, (hooks) => {
-		if (!(set in hooks)) throw new Error(`There are no hooks for ${set}`);
-		return { hooks: Object.fromEntries(Object.entries(hooks).filter(([n]) => n !== set)) };
-	});
 }
 
 export async function saveProjectBackup(name: string, settings: ResticSettings | null) {
 	const project = await loadProject(name);
 	const sources = await readSources(project);
-	const config = setSection(sources.config, 'restic', resticSection(settings));
+	const config = setSection(
+		setSection(sources.config, 'restic', resticSection(settings)),
+		LEGACY_HOOKS_SECTION,
+		null
+	);
 	if (JSON.stringify(config) === JSON.stringify(sources.config)) return null;
 	await saveSources(project, sources, { config });
 	return syncRestic();
@@ -710,7 +645,8 @@ export async function listSnapshots(name: string, repository: string): Promise<S
 	const start = Date.now();
 	try {
 		const res = await runOk('docker', args, { timeout: SNAPSHOTS_TIMEOUT });
-		return parseSnapshots(res.stdout);
+		// warm-up snapshots only exist while a backup runs (or when forgetting them failed)
+		return parseSnapshots(res.stdout).filter((s) => !s.tags.includes(WARMUP_TAG));
 	} catch (e) {
 		if (e instanceof CommandError && NO_REPOSITORY.test(`${e.result.stdout}\n${e.result.stderr}`)) {
 			return [];
@@ -1067,25 +1003,7 @@ export async function restoreProject(name: string, options: RestoreOptions, user
 	const running = containersOf(project, containers).some((c) => c.state === 'running');
 	const job = startJob(project.name, `Restore ${snapshot.shortId}`, user, async (ctx) => {
 		const dc = (args: string[]) => ctx.exec('docker', ['compose', ...args], { cwd: project.dir });
-		/** Runs the scripts of a phase in the restic container, fails when one of them failed. */
-		const runHooks = async (phase: Phase, hooks: Hooks) => {
-			const failed: string[] = [];
-			for (const { name: set, script } of phaseScripts(hooks, phase)) {
-				const command = hookCommand(project.dir, phase, set, script);
-				await ctx.exec('docker', ['exec', container, 'sh', '-c', command]).catch(() => {
-					failed.push(set);
-				});
-			}
-			if (failed.length) throw new Error(`The ${phase} hooks of ${failed.join(', ')} failed`);
-		};
-		let hooks = projectHooks(project);
-		// the hooks restore their dumps, which are part of the project files
-		let withHooks = options.files && Object.keys(hooks).length > 0;
-		if (Object.keys(hooks).length && !options.files) {
-			ctx.log('The backup hooks are skipped: their dumps are part of the project files.\n');
-		}
 		try {
-			if (withHooks && running) await runHooks('pre-restore', hooks);
 			await dc(['down']);
 			const restore = (p: string, exclude: string[] = []) =>
 				ctx.exec(
@@ -1110,23 +1028,6 @@ export async function restoreProject(name: string, options: RestoreOptions, user
 				await dc(['up', '--no-start']);
 				for (const volume of options.volumes) await restore(volumePath(volume));
 			}
-			if (options.files) {
-				// the restored compose.meta.json and compose file decide which hooks there are
-				const restored = await loadProject(name);
-				hooks = projectHooks(restored);
-				withHooks = Object.keys(hooks).length > 0;
-				if (phaseScripts(hooks, 'post-restore').length) {
-					// only the services with hooks and what they depend on: an app must not
-					// run against the database before its dump is restored
-					const services = hookedServices(restored.compose, hooks);
-					if (services.length) {
-						ctx.log(`\nStarting ${services.join(', ')} for the post-restore hooks\n`);
-						await dc(['up', '-d', ...services]);
-					}
-					await runHooks('post-restore', hooks);
-					if (!running) await dc(['down']);
-				}
-			}
 			ctx.log('\n\x1b[32m✔ Restore finished\x1b[0m\n');
 			await logActivity({
 				project: project.name,
@@ -1135,7 +1036,6 @@ export async function restoreProject(name: string, options: RestoreOptions, user
 				message: `Restored snapshot ${snapshot.shortId}${user ? ` by ${user}` : ''}`
 			});
 		} catch (e) {
-			if (withHooks) await runHooks('restore-failed', hooks).catch(() => {});
 			await notifyJobFailed(ctx, 'action_failed', 'Restore', e);
 			throw e;
 		}
