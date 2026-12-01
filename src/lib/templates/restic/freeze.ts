@@ -114,6 +114,7 @@ export function freezeScript(project: string, composeName: string, modes: Servic
  * it failed): the state files are removed once everything was resumed, so it runs once.
  * Only containers that are still paused / stopped are resumed: the ones removed or started
  * since then don't make every later resume fail.
+ * No `{{ }}` (e.g. `docker inspect -f`): resticprofile evaluates its config as a Go template.
  */
 export function resumeScript(project: string) {
 	const lines = ['failed='];
@@ -123,7 +124,7 @@ export function resumeScript(project: string) {
 			`if [ -s ${file} ]; then`,
 			'\tids=',
 			`\tfor id in $(sort -u ${file}); do`,
-			`\t\t[ "$(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null)" != ${MODES[mode].status} ] || ids="$ids $id"`,
+			`\t\t[ -z "$(docker ps -aq --filter "id=$id" --filter status=${MODES[mode].status})" ] || ids="$ids $id"`,
 			'\tdone',
 			`\tif [ -n "$ids" ]; then`,
 			`\t\techo ${quote(MODES[mode].resuming)}`,

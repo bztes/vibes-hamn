@@ -17,6 +17,15 @@ describe('scripts', () => {
 			expect(() => execFileSync('sh', ['-n'], { input: script })).not.toThrow();
 		}
 	});
+
+	it('contain no go template actions, resticprofile would evaluate them', () => {
+		for (const script of [
+			freezeScript('app', 'myapp', { db: 'stop', cache: 'pause' }),
+			resumeScript('app')
+		]) {
+			expect(script).not.toMatch(/\{\{|\}\}/);
+		}
+	});
 });
 
 describe('service modes', () => {
