@@ -20,14 +20,12 @@ import {
 	errorMessage
 } from './restic.server';
 import { REPOSITORY_NAME } from './restic';
-import { SERVICE_MODES } from './freeze';
 
 const projectName = v.pipe(v.string(), v.regex(NAME_RE, 'Invalid project name'));
 const keep = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 /** a profile of profiles.yaml (checked against the file on the server) */
 const repositoryName = v.pipe(v.string(), v.regex(REPOSITORY_NAME, 'Invalid repository'));
 const lines = v.array(v.pipe(v.string(), v.trim(), v.nonEmpty()));
-const serviceName = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Invalid service'));
 
 export const getBackup = query(projectName, async (name) => {
 	requireUser();
@@ -61,7 +59,7 @@ export const saveBackup = command(
 				excludeVolumes: lines,
 				beforeUpdate: v.boolean(),
 				repositories: v.pipe(v.array(repositoryName), v.minLength(1, 'Choose a repository')),
-				services: v.record(serviceName, v.picklist(SERVICE_MODES))
+				stop: v.boolean()
 			})
 		)
 	}),

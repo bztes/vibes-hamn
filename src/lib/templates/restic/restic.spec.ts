@@ -25,6 +25,7 @@ import {
 	withoutLegacyHooks,
 	type ResticSettings
 } from './restic';
+import { startScript, stopScript } from './stop';
 
 describe('restic section', () => {
 	it('writes and reads the settings', () => {
@@ -34,7 +35,7 @@ describe('restic section', () => {
 			excludeVolumes: ['app_cache'],
 			beforeUpdate: true,
 			repositories: ['default'],
-			services: { db: 'stop' as const, cache: 'pause' as const }
+			stop: true
 		};
 		const section = resticSection(settings);
 		expect(section).toEqual({
@@ -42,9 +43,11 @@ describe('restic section', () => {
 			exclude: ['/logs', '*.tmp'],
 			'exclude-volumes': ['app_cache'],
 			'before-update': true,
-			services: { cache: 'pause', db: 'stop' }
+			stop: true
 		});
 		expect(readRestic(section)).toEqual(settings);
+		// older versions paused or stopped single services
+		expect(readRestic({ services: { db: 'stop' } })?.stop).toBe(true);
 	});
 
 	it('an empty section is backed up with the defaults, none is not backed up', () => {
@@ -54,7 +57,7 @@ describe('restic section', () => {
 			excludeVolumes: [],
 			beforeUpdate: false,
 			repositories: ['default'],
-			services: {}
+			stop: false
 		};
 		expect(resticSection(none)).toEqual({});
 		expect(readRestic({})).toEqual(none);
@@ -69,7 +72,7 @@ describe('restic section', () => {
 			excludeVolumes: [],
 			beforeUpdate: false,
 			repositories: ['offsite', 'default'],
-			services: {}
+			stop: false
 		};
 		expect(resticSection(settings)).toEqual({ repositories: ['offsite', 'default'] });
 		expect(readRestic({ repositories: ['offsite', 'default'] })?.repositories).toEqual([
@@ -115,7 +118,7 @@ describe('profiles', () => {
 		excludeVolumes: [],
 		beforeUpdate: false,
 		repositories: ['default'],
-		services: {},
+		stop: false,
 		...extra
 	});
 
@@ -125,7 +128,6 @@ describe('profiles', () => {
 				{
 					project: 'app',
 					dir: '/opt/stacks/app',
-					composeName: 'app',
 					volumes: ['app_cache', 'app_data'],
 					settings: settingsOf({
 						schedule: 'daily',
@@ -137,7 +139,6 @@ describe('profiles', () => {
 				{
 					project: 'default',
 					dir: '/opt/stacks/default',
-					composeName: 'default',
 					volumes: [],
 					settings: settingsOf(),
 					repositories: ['default']
@@ -160,7 +161,7 @@ describe('profiles', () => {
 		});
 		// no schedule = manual backups only, the name can't clash with the default profile
 		expect(out['project-default'].backup.schedule).toBeUndefined();
-		// nothing paused: one backup, no warm-up
+		// not stopped: one backup, no warm-up
 		expect(out['project-app'].backup['run-before']).toBeUndefined();
 		expect(out['warmup-app']).toBeUndefined();
 		expect(out.default).toBeUndefined();
@@ -172,7 +173,6 @@ describe('profiles', () => {
 				{
 					project: 'app',
 					dir: '/opt/stacks/app',
-					composeName: 'app',
 					volumes: [],
 					settings: settingsOf({ schedule: 'daily', repositories: ['offsite', 'default'] }),
 					repositories: ['offsite', 'default']
@@ -193,18 +193,17 @@ describe('profiles', () => {
 		expect(second.retention).toEqual(first.retention);
 	});
 
-	it('runs a warm-up backup before pausing and stopping services', () => {
+	it('runs a warm-up backup before stopping the project', () => {
 		const out = parse(
 			projectProfiles([
 				{
 					project: 'app',
 					dir: '/opt/stacks/app',
-					composeName: 'myapp',
 					volumes: ['myapp_db'],
 					settings: settingsOf({
 						schedule: 'daily',
 						repositories: ['default', 'offsite'],
-						services: { db: 'stop', cache: 'pause' }
+						stop: true
 					}),
 					repositories: ['default', 'offsite']
 				}
@@ -214,18 +213,12 @@ describe('profiles', () => {
 			`resticprofile --no-ansi --lock-wait 2h -c /resticprofile/profiles.yaml -n ${profile} ${command}`;
 		const main = out['project-app'];
 		expect(main.lock).toBe('/tmp/resticprofile-project-app.lock');
-		const [warmup, freeze] = main.backup['run-before'];
+		const [warmup, stop] = main.backup['run-before'];
 		expect(warmup).toContain(rp('warmup-app', 'backup'));
-		expect(freeze).toContain('docker stop $stop');
-		expect(freeze).toContain('docker pause $pause');
-		// containers a failed resume left behind stay in the state file
-		expect(freeze).not.toContain(": >'/tmp/hamn-app");
-		expect(freeze).toContain("'label=com.docker.compose.project=myapp'");
-		expect(freeze).toContain("'label=com.docker.compose.service=db'");
-		// resumed first, then the warm-up snapshot is forgotten, then the other repositories
-		const [resume, forget, chained] = main.backup['run-after'];
-		expect(resume).toContain('docker start');
-		expect(resume).toContain('docker unpause');
+		expect(stop).toContain("docker-compose --project-directory '/opt/stacks/app' stop");
+		// started first, then the warm-up snapshot is forgotten, then the other repositories
+		const [start, forget, chained] = main.backup['run-after'];
+		expect(start).toContain("docker-compose --project-directory '/opt/stacks/app' up -d");
 		expect(forget).toContain(
 			rp('warmup-app', 'forget -q --tag project=app,hamn-warmup --unsafe-allow-remove-all')
 		);
@@ -233,8 +226,7 @@ describe('profiles', () => {
 		expect(chained).toBe(
 			'resticprofile --no-ansi --no-lock -c /resticprofile/profiles.yaml -n project-app@offsite backup'
 		);
-		expect(main.backup['run-after-fail']).toEqual([resume, forget]);
-		expect(main.backup['run-finally']).toEqual([resume]);
+		expect(main.backup['run-after-fail']).toEqual([start, forget]);
 		// the warm-up backs up the same paths (restic picks it as parent) without retention
 		expect(out['warmup-app']).toEqual({
 			inherit: 'default',
@@ -261,9 +253,8 @@ describe('profiles', () => {
 					{
 						project: 'app',
 						dir: '/a',
-						composeName: 'app',
 						volumes: [],
-						settings: settingsOf({ services: { db: 'stop' } }),
+						settings: settingsOf({ stop: true }),
 						repositories: ['default']
 					}
 				],
@@ -273,12 +264,11 @@ describe('profiles', () => {
 		expect(out['warmup-app']).toBeUndefined();
 		const backup = out['project-app'].backup;
 		expect(backup['run-before']).toHaveLength(1);
-		expect(backup['run-before'][0]).toContain('docker stop');
-		expect(backup['run-after']).toHaveLength(1);
-		expect(backup['run-after'][0]).toContain('docker start');
+		expect(backup['run-before']).toEqual([stopScript('/a')]);
+		expect(backup['run-after']).toEqual([startScript('/a')]);
 	});
 
-	it('stops the databases of legacy hooks and backs up their volumes again', () => {
+	it('stops projects with legacy hooks and backs up their database volumes again', () => {
 		const compose = {
 			services: {
 				db: { image: 'postgres:17', volumes: ['data:/var/lib/postgresql/data'] },
@@ -288,13 +278,12 @@ describe('profiles', () => {
 			volumes: { data: null, cache: { name: 'shared-cache' }, uploads: {} }
 		};
 		const settings = settingsOf({
-			excludeVolumes: ['myapp_data', 'shared-cache', 'myapp_uploads'],
-			services: { cache: 'pause' }
+			excludeVolumes: ['myapp_data', 'shared-cache', 'myapp_uploads']
 		});
 		expect(withoutLegacyHooks(settings, ['db', 'cache', 'app'], compose, 'myapp')).toEqual({
 			...settings,
 			excludeVolumes: ['myapp_uploads'],
-			services: { db: 'stop', cache: 'pause' }
+			stop: true
 		});
 		expect(withoutLegacyHooks(settings, ['app'], compose, 'myapp')).toBe(settings);
 	});
@@ -305,7 +294,6 @@ describe('profiles', () => {
 				{
 					project: 'app',
 					dir: '/a',
-					composeName: 'app',
 					volumes: [],
 					settings: settingsOf({ repositories: ['gone'] }),
 					repositories: []

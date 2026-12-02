@@ -18,7 +18,7 @@ import { startJob, waitForJob, type JobContext } from '#lib/server/jobs.js';
 import { logActivity } from '#lib/server/db/index.js';
 import { notifyJobFailed } from '#lib/server/notify.js';
 import { hostDockerSocket } from '#lib/server/self.js';
-import { getSection, setSection } from '#lib/project-config.js';
+import { getSection, isObject, setSection } from '#lib/project-config.js';
 import {
 	getRoot,
 	listProjects,
@@ -31,7 +31,7 @@ import {
 import { renameGeneratedFile } from '#lib/server/legacy.js';
 import type { ServerTemplate } from '#lib/server/templates.js';
 import type { ResticValues } from './index';
-import { WARMUP_TAG } from './freeze';
+import { isDatabaseImage, WARMUP_TAG } from './stop';
 import {
 	projectProfiles,
 	envValue,
@@ -71,12 +71,16 @@ import {
  * user; the backup settings of all projects (`restic` in `compose.meta.json`) are written
  * to `conf/projects.yaml` and scheduled with `resticprofile schedule --all`.
  * Scheduled backups run without the app, manual ones and restores are started
- * by the app with `docker exec`. The container has the docker CLI and socket to
- * pause and stop services during backups.
+ * by the app with `docker exec`. The container has the compose CLI and docker socket to
+ * stop projects during backups.
  */
 const RESTIC_IMAGE = 'creativeprojects/resticprofile:0.33.1';
-/** provides the docker CLI to pause and stop services (a static binary) */
-const DOCKER_CLI_IMAGE = 'docker:28-cli';
+/** provides the compose CLI to stop projects during backups (a static binary) */
+const COMPOSE_CLI_IMAGE = 'docker:28-cli';
+const COPY_CLI =
+	'["cp", "/usr/local/libexec/docker/cli-plugins/docker-compose", "/cli/docker-compose"]';
+/** what older versions copied: only the docker CLI */
+const LEGACY_COPY_CLI = '["cp", "/usr/local/bin/docker", "/cli/docker"]';
 const REPOSITORY = 'creativeprojects/resticprofile';
 const CONF_DIR = 'conf';
 const MAIN_FILE = 'profiles.yaml';
@@ -304,24 +308,35 @@ async function profileSources(projects: ProjectInfo[], resticProject: string, na
 	});
 	if (candidates.length === 0) return [];
 	const volumes = await volumesByProject(candidates.map((c) => c.project));
-	// the restic project: only its folder (conf/), its volumes are the cache and the docker
-	// CLI, and it must not pause itself
+	// the restic project: only its folder (conf/), its volumes are the cache and the compose
+	// CLI, and it must not stop itself
 	return candidates.map(({ project, settings }): ProfileSource => {
 		const own = project.name === resticProject;
-		// services removed from the compose file keep their mode in the settings
-		const existing = new Set(project.services.map((s) => s.name));
-		const services = Object.fromEntries(
-			Object.entries(settings.services).filter(([name]) => !own && existing.has(name))
-		);
 		return {
 			project: project.name,
 			dir: project.dir,
-			composeName: project.composeName,
 			volumes: own ? [] : (volumes.get(project.name) ?? []),
-			settings: { ...settings, services },
+			settings: { ...settings, stop: settings.stop && !own },
 			repositories: validRepositories(settings, names)
 		};
 	});
+}
+
+/**
+ * The restic project of older versions copied only the docker CLI: it gets the compose CLI
+ * with its next deploy. Until then, backups that stop their project fail.
+ */
+async function migrateCopyCli(project: ProjectInfo) {
+	// checked on the parsed compose file first: this runs with every sync
+	const services = isObject(project.compose?.services) ? project.compose.services : {};
+	const cli = isObject(services['docker-cli']) ? services['docker-cli'] : {};
+	if (JSON.stringify(cli.entrypoint) !== JSON.stringify(JSON.parse(LEGACY_COPY_CLI))) return;
+	const sources = await readSources(project);
+	if (!sources.compose.includes(LEGACY_COPY_CLI)) return;
+	await saveSources(project, sources, {
+		compose: sources.compose.replace(LEGACY_COPY_CLI, COPY_CLI)
+	});
+	console.log(`project ${project.name}: copies the compose CLI, deploy it to apply`);
 }
 
 /** Writes `conf/projects.yaml` and schedules again when the config changed. Returns an error. */
@@ -336,6 +351,8 @@ async function doSync(): Promise<string | null> {
 		appendOnlyIn(main)
 	);
 	await renameGeneratedFile(path.join(dir, CONF_DIR), MAIN_FILE, 'dockit.yaml', PROFILES_FILE);
+	const own = projects.find((p) => p.name === restic.project);
+	if (own) await migrateCopyCli(own).catch((e) => console.error('restic: compose CLI', e));
 	await writeIfChanged(path.join(dir, CONF_DIR, PROFILES_FILE), profiles);
 	watchConf(path.join(dir, CONF_DIR));
 	startInterval();
@@ -414,14 +431,14 @@ function resticCompose(projectsRoot: string, dockerRoot: string, repository: str
       - ${projectsRoot}:${projectsRoot}
       - ${dockerRoot}/volumes:${VOLUMES_DIR}${repo ? `\n      # the repository\n      - ${repo}:${repo}` : ''}
       - cache:/root/.cache/restic
-      # pauses and stops services during backups
+      # stops projects during backups
       - \${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - docker-cli:/usr/local/bin:ro
 
-  # copies the docker CLI into the docker-cli volume, then exits
+  # copies the compose CLI into the docker-cli volume, then exits
   docker-cli:
-    image: ${DOCKER_CLI_IMAGE}
-    entrypoint: ["cp", "/usr/local/bin/docker", "/cli/docker"]
+    image: ${COMPOSE_CLI_IMAGE}
+    entrypoint: ${COPY_CLI}
     volumes:
       - docker-cli:/cli
 
@@ -449,7 +466,7 @@ RESTIC_REST_PASSWORD=${envValue(rest.password)}
 	return `# Timezone of the backup schedules
 TZ=${process.env.TZ || 'Etc/UTC'}
 
-# Docker socket on this host, to pause and stop services during backups (rootless: /run/user/<uid>/docker.sock)
+# Docker socket on this host, to stop projects during backups (rootless: /run/user/<uid>/docker.sock)
 DOCKER_SOCKET=${envValue(socket)}
 
 ${credentials}`;
@@ -558,8 +575,8 @@ export async function readProjectBackup(name: string) {
 		settings: projectSettings(project),
 		parseError: project.parseError,
 		volumes: isRestic ? [] : volumes,
-		/** the services, to pause or stop them during backups */
-		services: isRestic ? [] : project.services.map(({ name, image }) => ({ name, image })),
+		/** projects with a database are stopped during backups by default */
+		hasDatabase: !isRestic && project.services.some((s) => isDatabaseImage(s.image)),
 		dir: project.dir,
 		isSelf: project.isSelf,
 		/** the restic project itself: folder only, restored by hand */

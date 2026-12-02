@@ -1,12 +1,5 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify } from 'yaml';
-import {
-	freezeScript,
-	isDatabaseImage,
-	readServiceModes,
-	resumeScript,
-	WARMUP_TAG,
-	type ServiceModes
-} from './freeze';
+import { isDatabaseImage, startScript, stopScript, WARMUP_TAG } from './stop';
 
 /**
  * Backup settings of a project live in the `restic` section of its
@@ -20,7 +13,7 @@ import {
  *     "exclude": ["/logs", "*.tmp"],
  *     "exclude-volumes": ["app_cache"],
  *     "before-update": true,
- *     "services": { "db": "stop", "cache": "pause" }
+ *     "stop": true
  *   }
  */
 export interface ResticSettings {
@@ -37,8 +30,8 @@ export interface ResticSettings {
 	 * backups. The first one runs the schedule, the others follow it.
 	 */
 	repositories: string[];
-	/** services paused or stopped during backups (see `freeze.ts`) */
-	services: ServiceModes;
+	/** the project is stopped during backups (see `stop.ts`) */
+	stop: boolean;
 }
 
 export const DEFAULT_SETTINGS: ResticSettings = {
@@ -47,7 +40,7 @@ export const DEFAULT_SETTINGS: ResticSettings = {
 	excludeVolumes: [],
 	beforeUpdate: true,
 	repositories: ['default'],
-	services: {}
+	stop: false
 };
 
 /** the repository of the restic project when it was created */
@@ -79,7 +72,10 @@ export function readRestic(section: Json | null): ResticSettings | null {
 		excludeVolumes: strings(section['exclude-volumes']),
 		beforeUpdate: section['before-update'] === true,
 		repositories: repositories.length ? repositories : [DEFAULT_REPOSITORY],
-		services: readServiceModes(section.services)
+		// older versions paused or stopped single services
+		stop:
+			section.stop === true ||
+			(isObject(section.services) && Object.keys(section.services).length > 0)
 	};
 }
 
@@ -104,8 +100,8 @@ function serviceVolumes(compose: Json, service: string, composeName: string) {
 
 /**
  * Settings of a project with backup hooks of an older version, which dumped databases and
- * excluded their volumes from the backup. The hooks don't run anymore: the database services
- * with hooks are stopped instead (unless they have a mode) and their volumes backed up again.
+ * excluded their volumes from the backup. The hooks don't run anymore: the project is stopped
+ * instead and the volumes of the databases with hooks are backed up again.
  */
 export function withoutLegacyHooks(
 	settings: ResticSettings,
@@ -124,10 +120,7 @@ export function withoutLegacyHooks(
 	return {
 		...settings,
 		excludeVolumes: settings.excludeVolumes.filter((v) => !volumes.has(v)),
-		services: {
-			...Object.fromEntries(databases.map((name) => [name, 'stop' as const])),
-			...settings.services
-		}
+		stop: true
 	};
 }
 
@@ -142,8 +135,7 @@ export function resticSection(settings: ResticSettings | null): Json | null {
 	// only the default repository: nothing stored, like before there were several
 	const repos = settings.repositories;
 	if (!(repos.length === 1 && repos[0] === DEFAULT_REPOSITORY)) section.repositories = repos;
-	const services = Object.entries(settings.services).sort(([a], [b]) => a.localeCompare(b));
-	if (services.length) section.services = Object.fromEntries(services);
+	if (settings.stop) section.stop = true;
 	return section;
 }
 
@@ -160,7 +152,7 @@ const atRepository = (name: string, repository: string) =>
 export const projectProfile = (project: string, repository: string) =>
 	atRepository(profileName(project), repository);
 
-/** Profile of the warm-up backups of a project (see `freeze.ts`). */
+/** Profile of the warm-up backups of a project (see `stop.ts`). */
 export const warmupProfile = (project: string, repository: string) =>
 	atRepository(`warmup-${project}`, repository);
 
@@ -293,8 +285,6 @@ export function excludeChecker(dir: string, patterns: string[]) {
 export interface ProfileSource {
 	project: string;
 	dir: string;
-	/** name of the compose project, its containers are paused / stopped by their labels */
-	composeName: string;
 	/** volumes of the project that exist (exclusions not applied yet) */
 	volumes: string[];
 	settings: ResticSettings;
@@ -316,21 +306,16 @@ const resticprofileCommand = (profile: string, command: string, noLock = false) 
 	`resticprofile --no-ansi ${noLock ? '--no-lock' : `--lock-wait ${LOCK_WAIT}`} -c ${CONFIG_DIR}/profiles.yaml -n ${profile} ${command}`;
 
 /**
- * The run hooks of a backup that pauses / stops services (see `freeze.ts`): warm-up backup,
- * pause / stop, (backup), resume and forget the warm-up snapshot. `after` runs once the
- * services run again. `warmup: false` (append-only repository, where the warm-up snapshot
- * could not be forgotten): the services are down for the whole backup.
+ * The run hooks of a backup that stops the project (see `stop.ts`): warm-up backup, stop,
+ * (backup), start and forget the warm-up snapshot. `after` runs once the project runs again.
+ * `warmup: false` (append-only repository, where the warm-up snapshot could not be
+ * forgotten): the project is down for the whole backup.
  */
-function freezeHooks(s: ProfileSource, repository: string, after: string[], warmup: boolean) {
-	const freeze = freezeScript(s.project, s.composeName, s.settings.services);
-	const resume = resumeScript(s.project);
+function stopHooks(s: ProfileSource, repository: string, after: string[], warmup: boolean) {
+	const stop = stopScript(s.dir);
+	const start = startScript(s.dir);
 	if (!warmup) {
-		return {
-			'run-before': [freeze],
-			'run-after': [resume, ...after],
-			'run-after-fail': [resume],
-			'run-finally': [resume]
-		};
+		return { 'run-before': [stop], 'run-after': [start, ...after], 'run-after-fail': [start] };
 	}
 	const profile = warmupProfile(s.project, repository);
 	// warm-up profiles have no lock: the profile of the backup holds its own until the end
@@ -339,21 +324,19 @@ function freezeHooks(s: ProfileSource, repository: string, after: string[], warm
 		` || echo 'Could not forget the warm-up snapshot, the next backup does'`;
 	return {
 		'run-before': [
-			`echo '--- warm-up backup, the services keep running'\n${resticprofileCommand(profile, 'backup')}` +
+			`echo '--- warm-up backup, the project keeps running'\n${resticprofileCommand(profile, 'backup')}` +
 				` || echo 'The warm-up backup failed, the backup continues'`,
-			freeze
+			stop
 		],
-		'run-after': [resume, forget, ...after],
-		'run-after-fail': [resume, forget],
-		// in case a run-after command failed before the services were resumed
-		'run-finally': [resume]
+		'run-after': [start, forget, ...after],
+		'run-after-fail': [start, forget]
 	};
 }
 
 /**
  * `conf/projects.yaml`: one profile per backed up project and repository. The profile
  * of the first repository has the schedule; after its backup it runs the backups to
- * the other repositories. With paused / stopped services, each of them first runs a
+ * the other repositories. When the project is stopped, each of them first runs a
  * warm-up backup with the `warmup-` profile of its repository (not on the `appendOnly`
  * repositories), and all profiles of the project share one lock.
  */
@@ -363,7 +346,7 @@ export function projectProfiles(sources: ProfileSource[], appendOnly: string[] =
 		const [primary, ...others] = s.repositories;
 		if (!primary) continue;
 		const tag = [projectTag(s.project)];
-		const freeze = Object.keys(s.settings.services).length > 0;
+		const stop = s.settings.stop;
 		const source = backupSources(s);
 		const exclude = resolveExclude(s.dir, s.settings.exclude);
 		// by tag, not by path: excluding a volume must not orphan the older snapshots
@@ -377,9 +360,9 @@ export function projectProfiles(sources: ProfileSource[], appendOnly: string[] =
 			// the first repository runs the others
 			// (inside its run-after, so they run while it holds the project's lock)
 			const after = isPrimary
-				? others.map((o) => resticprofileCommand(projectProfile(s.project, o), 'backup', freeze))
+				? others.map((o) => resticprofileCommand(projectProfile(s.project, o), 'backup', stop))
 				: [];
-			if (freeze) {
+			if (stop) {
 				const warmup = !appendOnly.includes(r);
 				if (warmup) {
 					config[warmupProfile(s.project, r)] = {
@@ -389,8 +372,8 @@ export function projectProfiles(sources: ProfileSource[], appendOnly: string[] =
 						retention: { 'after-backup': false }
 					};
 				}
-				Object.assign(backup, freezeHooks(s, r, after, warmup));
-				// one backup of a project at a time: they share the state of the paused services
+				Object.assign(backup, stopHooks(s, r, after, warmup));
+				// one backup of a project at a time, the others would stop it in the middle of one
 				profile.lock = `/tmp/resticprofile-${profileName(s.project)}.lock`;
 			} else if (after.length) backup['run-after'] = after;
 			if (isPrimary && s.settings.schedule) {

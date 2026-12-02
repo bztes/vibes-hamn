@@ -12,7 +12,7 @@
 	const backup = $derived(await getBackup(name));
 	const restic = $derived(backup.restic);
 	// re-mount the editor whenever the stored settings change
-	const key = $derived(JSON.stringify([backup.settings, backup.volumes, backup.services]));
+	const key = $derived(JSON.stringify([backup.settings, backup.volumes, backup.hasDatabase]));
 </script>
 
 <div class="grid gap-5">
@@ -52,10 +52,10 @@
 	{#if backup.legacyHooks}
 		<Alert tone="warning" size="sm" title="Backup hooks are no longer run">
 			This project has backup hooks in <code class="font-mono text-xs">compose.meta.json</code>.
-			Instead, its databases are stopped during backups and their volumes are backed up again; check
-			the services below. The hooks are removed when you save the backup settings. Older snapshots
-			hold database dumps in <code class="font-mono text-xs">.backup/</code>: after restoring one,
-			load its dump by hand.
+			Instead, the project is stopped during backups and the volumes of its databases are backed up
+			again. The hooks are removed when you save the backup settings. Older snapshots hold database
+			dumps in <code class="font-mono text-xs">.backup/</code>: after restoring one, load its dump
+			by hand.
 		</Alert>
 	{/if}
 	{#if backup.parseError}
@@ -68,7 +68,7 @@
 				{name}
 				settings={backup.settings}
 				volumes={backup.volumes}
-				services={backup.services}
+				hasDatabase={backup.hasDatabase}
 				dir={backup.dir}
 				repositories={backup.repositories}
 				folderOnly={backup.isRestic}

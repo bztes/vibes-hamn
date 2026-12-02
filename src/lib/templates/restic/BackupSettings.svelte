@@ -7,7 +7,6 @@
 	import Card from '#lib/components/ui/Card.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
-	import Select from '#lib/components/ui/Select.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
 	import TagInput from '#lib/components/ui/TagInput.svelte';
 	import CodeEditor, { type LineNote } from '#lib/components/ui/CodeEditor.svelte';
@@ -15,13 +14,12 @@
 	import { draftKey, useDraft, type Draft } from '#lib/components/app/drafts.svelte.js';
 	import { toast } from '#lib/components/ui/toast.svelte.js';
 	import { DEFAULT_SETTINGS, patternPath, type ResticSettings } from './restic';
-	import { defaultModes, isDatabaseImage, type ComposeService, type ServiceMode } from './freeze';
 
 	let {
 		name,
 		settings,
 		volumes,
-		services,
+		hasDatabase,
 		dir,
 		repositories,
 		folderOnly = false
@@ -29,8 +27,8 @@
 		name: string;
 		settings: ResticSettings | null;
 		volumes: string[];
-		/** the services of the compose file */
-		services: ComposeService[];
+		/** a database service: the project is stopped during backups by default */
+		hasDatabase: boolean;
 		dir: string;
 		/** the repositories of the restic project, `default` first */
 		repositories: string[];
@@ -40,16 +38,10 @@
 
 	// the parent re-mounts this component when the stored settings change
 	// svelte-ignore state_referenced_locally
-	const initial = settings ?? { ...DEFAULT_SETTINGS, services: defaultModes(services) };
+	const initial = settings ?? { ...DEFAULT_SETTINGS, stop: hasDatabase };
 	// excluded volumes that don't exist (anymore) stay in the list
 	// svelte-ignore state_referenced_locally
 	const allVolumes = [...new Set([...volumes, ...initial.excludeVolumes])].sort();
-	// paused / stopped services that don't exist (anymore) too
-	// svelte-ignore state_referenced_locally
-	const allServices = [
-		...new Set([...services.map((s) => s.name), ...Object.keys(initial.services)])
-	].sort();
-	const serviceInfo = (name: string) => services.find((s) => s.name === name);
 	const fields = () => ({
 		enabled: settings !== null,
 		schedule: initial.schedule,
@@ -57,9 +49,7 @@
 		exclude: initial.exclude.join('\n'),
 		included: Object.fromEntries(allVolumes.map((v) => [v, !initial.excludeVolumes.includes(v)])),
 		repositories: [...initial.repositories],
-		modes: Object.fromEntries(
-			allServices.map((s): [string, ServiceMode | ''] => [s, initial.services[s] ?? ''])
-		)
+		stop: initial.stop
 	});
 	// svelte-ignore state_referenced_locally
 	const stored = JSON.stringify(settings);
@@ -75,8 +65,7 @@
 		...start,
 		...saved,
 		// volumes created since the draft started are included, like new ones are
-		included: { ...start.included, ...saved?.included },
-		modes: { ...start.modes, ...saved?.modes }
+		included: { ...start.included, ...saved?.included }
 	});
 	let saving = $state(false);
 	let problem = $state<string | null>(null);
@@ -128,9 +117,7 @@
 					beforeUpdate: form.beforeUpdate,
 					// the first one runs the schedule
 					repositories: form.repositories,
-					services: Object.fromEntries(
-						allServices.flatMap((s) => (form.modes[s] ? [[s, form.modes[s]]] : []))
-					)
+					stop: form.stop
 				}
 			: null
 	);
@@ -244,47 +231,13 @@
 					{/if}
 				</div>
 
-				{#if allServices.length}
-					<div class="grid gap-2">
-						<div>
-							<p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">During backups</p>
-							<p class="mt-0.5 text-xs text-zinc-500">
-								Pause or stop databases for a consistent backup.
-							</p>
-						</div>
-						<ul class="divide-y divide-zinc-100 dark:divide-zinc-800/60">
-							{#each allServices as service (service)}
-								{@const info = serviceInfo(service)}
-								<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-2">
-									<div class="min-w-0">
-										<p class="font-mono text-sm">{service}</p>
-										{#if !info}
-											<p class="text-xs text-zinc-500">does not exist</p>
-										{:else if isDatabaseImage(info.image) && !form.modes[service]}
-											<p class="text-xs text-warning">
-												{info.image}: a database may be backed up inconsistently while it runs
-											</p>
-										{:else if info.image}
-											<p class="truncate text-xs text-zinc-500">{info.image}</p>
-										{/if}
-									</div>
-									<div class="w-40">
-										<Select
-											size="sm"
-											class="w-full"
-											aria-label="{service} during backups"
-											bind:value={form.modes[service]}
-										>
-											<option value="">Keep running</option>
-											<option value="pause">Pause</option>
-											<option value="stop">Stop</option>
-										</Select>
-									</div>
-								</li>
-							{/each}
-						</ul>
-					</div>
-				{/if}
+				<Switch
+					bind:checked={form.stop}
+					label="Stop the project during backups"
+					description={hasDatabase && !form.stop
+						? 'Recommended: a database may be backed up inconsistently while it runs.'
+						: 'For a consistent backup, e.g. of a database. A first backup runs while the project runs, so it is down only for a short time.'}
+				/>
 			{/if}
 		{/if}
 
