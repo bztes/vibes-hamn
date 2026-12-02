@@ -14,6 +14,7 @@ import {
 	repositoryProblem,
 	resolveExclude,
 	resticSection,
+	switchEnv,
 	volumePath
 } from './restic';
 
@@ -134,7 +135,7 @@ describe('repositories', () => {
 		});
 		expect(parseRepository('rest:host:8000')?.problem).toMatch(/http/);
 		expect(parseRepository('rest:nope')?.problem).toMatch(/Invalid/);
-		expect(parseRepository('rest:https://nico:pw@host/')?.problem).toMatch(/own fields/);
+		expect(parseRepository('rest:https://nico:pw@host/')?.problem).toMatch(/RESTIC_REST_USERNAME/);
 	});
 
 	it('checks the location of a new repository', () => {
@@ -173,6 +174,19 @@ describe('repositories', () => {
 	it('maps volume paths back to volumes', () => {
 		expect(pathVolume(volumePath('app_data'))).toBe('app_data');
 		expect(pathVolume('/opt/stacks/app')).toBeNull();
+	});
+});
+
+describe('environment template', () => {
+	it('starts with the variables of the backend', () => {
+		expect(switchEnv('', undefined, 'rest')).toBe('RESTIC_REST_USERNAME=\nRESTIC_REST_PASSWORD=');
+		expect(switchEnv('', undefined, 'sftp')).toBe('');
+	});
+
+	it('replaces an untouched template, keeps typed values', () => {
+		const rest = switchEnv('', undefined, 'rest');
+		expect(switchEnv(rest, 'rest', 'b2')).toBe('B2_ACCOUNT_ID=\nB2_ACCOUNT_KEY=');
+		expect(switchEnv('RESTIC_REST_USERNAME=me', 'rest', 'b2')).toBe('RESTIC_REST_USERNAME=me');
 	});
 });
 

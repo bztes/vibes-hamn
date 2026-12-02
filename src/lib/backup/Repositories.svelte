@@ -53,8 +53,6 @@
 				name: repoName,
 				repository,
 				password,
-				restUser: values.restUser,
-				restPassword: values.restPassword,
 				env: env.env,
 				retention: appendOnly
 					? null

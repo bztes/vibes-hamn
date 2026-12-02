@@ -255,35 +255,71 @@ export const addBackupRepository = command(
 		name: v.pipe(v.string(), v.trim()),
 		repository: v.pipe(v.string(), v.trim()),
 		password: v.pipe(v.string(), v.trim(), v.nonEmpty('Enter a repository password')),
-		restUser: v.optional(v.pipe(v.string(), v.trim()), ''),
-		restPassword: v.optional(v.string(), ''),
 		env: v.optional(env, {}),
 		retention,
 		pruneSchedule: schedule
 	}),
-	async ({ name, repository, password, restUser, restPassword, env, ...settings }) => {
+	async ({ name, repository, password, env, ...settings }) => {
 		const me = requireAdmin();
 		const problem =
 			repositoryNameProblem(name, repositoryNames()) ??
 			repositoryProblem(repository) ??
 			settingsProblem(settings);
 		if (problem) return { error: problem };
-		const rest = parseRepository(repository)?.backend === 'rest';
-		const credentials: Record<string, string> =
-			rest && (restUser || restPassword)
-				? { RESTIC_REST_USERNAME: restUser, RESTIC_REST_PASSWORD: restPassword }
-				: {};
 		await saveRepositories((repos) => [
 			...repos,
 			{
 				name,
 				repository,
 				password,
-				env: { ...env, ...credentials },
+				env: repositoryEnv(repository, env, {}),
 				...settings
 			}
 		]);
 		await settingsChanged(`Repository ${name} added by ${me.username}`);
+		return { error: null };
+	}
+);
+
+/**
+ * The environment of a repository from the editor: empty values keep the stored ones (the
+ * browser never gets them), variables left out are removed. A folder on this host needs none.
+ */
+function repositoryEnv(
+	repository: string,
+	edited: Record<string, string>,
+	stored: Record<string, string>
+) {
+	if (parseRepository(repository)?.backend === 'local') return {};
+	const env: Record<string, string> = {};
+	for (const [key, value] of Object.entries(edited)) {
+		const kept = value || stored[key];
+		if (kept) env[key] = kept;
+	}
+	return env;
+}
+
+/**
+ * Points a repository to a new location and/or changes its credentials. The encryption
+ * password stays: the location has to hold the same repository.
+ */
+export const saveRepositoryConnection = command(
+	v.object({
+		repository: repositoryName,
+		url: v.pipe(v.string(), v.trim()),
+		env
+	}),
+	async ({ repository, url, env }) => {
+		const me = requireAdmin();
+		const current = getRepository(repository);
+		if (!current) return { error: `There is no repository ${repository}` };
+		const problem = repositoryProblem(url);
+		if (problem) return { error: problem };
+		const next = repositoryEnv(url, env, current.env);
+		await saveRepositories((repos) =>
+			repos.map((r) => (r.name === repository ? { ...r, repository: url, env: next } : r))
+		);
+		await settingsChanged(`Connection of repository ${repository} edited by ${me.username}`);
 		return { error: null };
 	}
 );
@@ -293,19 +329,6 @@ export const removeBackupRepository = command(repositoryName, async (repository)
 	await saveRepositories((repos) => repos.filter((r) => r.name !== repository));
 	await settingsChanged(`Repository ${repository} removed by ${me.username}`);
 	return { error: null };
-});
-
-/** The password of a repository, to keep a copy somewhere else. */
-export const revealRepositoryPassword = command(repositoryName, async (repository) => {
-	const me = requireAdmin();
-	const repo = getRepository(repository);
-	if (!repo) return { password: null };
-	await logActivity({
-		project: null,
-		type: 'edit',
-		message: `Password of repository ${repository} shown to ${me.username}`
-	});
-	return { password: repo.password };
 });
 
 export const repositoryMaintenance = command(

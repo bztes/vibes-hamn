@@ -254,17 +254,54 @@ export function localRepository(repository: string) {
 	return repo.startsWith('/') ? repo.replace(/\/+$/, '') || '/' : null;
 }
 
-const BACKENDS: Record<string, string> = {
-	local: 'Folder on this host',
-	rest: 'REST server',
-	s3: 'S3',
-	b2: 'Backblaze B2',
-	sftp: 'SFTP',
-	azure: 'Azure Blob Storage',
-	gs: 'Google Cloud Storage',
-	swift: 'OpenStack Swift',
-	rclone: 'rclone'
+interface Backend {
+	label: string;
+	/** variables restic reads for the credentials: the environment editor starts with them */
+	envKeys?: string[];
+	/** how the backend logs in, when it isn't through the environment */
+	envHint?: string;
+}
+
+const BACKENDS: Record<string, Backend> = {
+	local: { label: 'Folder on this host' },
+	rest: { label: 'REST server', envKeys: ['RESTIC_REST_USERNAME', 'RESTIC_REST_PASSWORD'] },
+	s3: {
+		label: 'S3',
+		envKeys: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_DEFAULT_REGION']
+	},
+	b2: { label: 'Backblaze B2', envKeys: ['B2_ACCOUNT_ID', 'B2_ACCOUNT_KEY'] },
+	sftp: {
+		label: 'SFTP',
+		envHint: 'sftp logs in with the SSH keys of the container. Add KEY=value lines only if needed.'
+	},
+	azure: { label: 'Azure Blob Storage', envKeys: ['AZURE_ACCOUNT_NAME', 'AZURE_ACCOUNT_KEY'] },
+	gs: {
+		label: 'Google Cloud Storage',
+		envKeys: ['GOOGLE_PROJECT_ID', 'GOOGLE_APPLICATION_CREDENTIALS']
+	},
+	swift: {
+		label: 'OpenStack Swift',
+		envKeys: [
+			'OS_AUTH_URL',
+			'OS_REGION_NAME',
+			'OS_USERNAME',
+			'OS_USER_DOMAIN_NAME',
+			'OS_PASSWORD',
+			'OS_PROJECT_NAME',
+			'OS_PROJECT_DOMAIN_NAME'
+		]
+	},
+	rclone: {
+		label: 'rclone',
+		envHint: 'rclone uses its own config, or RCLONE_CONFIG_… variables, one KEY=value per line.'
+	}
 };
+
+/** How the credentials of a backend are entered, `undefined` = it needs none. */
+export function backendEnvHint(backend: string | undefined) {
+	if (!backend || backend === 'local') return undefined;
+	return BACKENDS[backend]?.envHint ?? 'Credentials of the repository, one KEY=value per line.';
+}
 
 export interface RepositoryInfo {
 	/** restic backend, e.g. `local`, `rest`, `s3` */
@@ -283,7 +320,12 @@ export function parseRepository(repository: string): RepositoryInfo | null {
 	const prefix = /^([a-z0-9]+):/.exec(value)?.[1];
 	const backend = prefix && prefix in BACKENDS ? prefix : 'local';
 	const location = backend === prefix ? value.slice(prefix.length + 1) : value;
-	const info = { backend, label: BACKENDS[backend], location, problem: null as string | null };
+	const info = {
+		backend,
+		label: BACKENDS[backend].label,
+		location,
+		problem: null as string | null
+	};
 	if (backend === 'local') {
 		if (prefix && prefix !== 'local') info.problem = `Unknown repository type ${prefix}:`;
 		else if (!localRepository(value)) {
@@ -308,7 +350,7 @@ function restUrlProblem(url: string): string | null {
 		return 'The REST server URL has to start with http:// or https://';
 	}
 	if (parsed.username || parsed.password) {
-		return 'Put the username and password into their own fields, not into the URL';
+		return 'Put the username and password into RESTIC_REST_USERNAME and RESTIC_REST_PASSWORD, not into the URL';
 	}
 	return null;
 }
@@ -322,6 +364,20 @@ export function repositoryProblem(repository: string): string | null {
 
 /** name of an environment variable of a repository (credentials of its backend) */
 export const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+
+/** `KEY=` lines of the given variable names, the start of an environment editor. */
+export const envTemplate = (keys: string[]) => keys.map((key) => `${key}=`).join('\n');
+
+/**
+ * The environment editor after the repository changed to another backend: an untouched
+ * template (or nothing) becomes the template of the new backend, typed values stay.
+ */
+export function switchEnv(env: string, from: string | undefined, to: string | undefined) {
+	const template = (backend: string | undefined) =>
+		envTemplate(BACKENDS[backend ?? '']?.envKeys ?? []);
+	const untouched = !env.trim() || env.trim() === template(from);
+	return untouched ? template(to) : env;
+}
 
 /**
  * Parses `KEY=value` lines (the environment of a repository). Empty lines and `#` comments
