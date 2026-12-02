@@ -1,5 +1,11 @@
 # @bztes/vibes-dockit
 
+## 0.15.0
+
+### Minor Changes
+
+- [`2689092`](https://github.com/bztes/vibes-hamn/commit/2689092fdb1987dcc5ac4bd66fbaac149882a68a) Thanks [@bztes](https://github.com/bztes)! - Edit the location and credentials of a backup repository
+
 ## 0.14.0
 
 ### Minor Changes
