@@ -1,5 +1,15 @@
 # @bztes/vibes-dockit
 
+## 0.14.0
+
+### Minor Changes
+
+- [`d3f1684`](https://github.com/bztes/vibes-hamn/commit/d3f16843a22a9b8cf940dae860f3eb0111fd13d0) Thanks [@bztes](https://github.com/bztes)! - Backups run in Hamn, one after the other, instead of the restic project
+
+- [`fbfda10`](https://github.com/bztes/vibes-hamn/commit/fbfda109e86e7726bebd31b63a0d72a8ed58251f) Thanks [@bztes](https://github.com/bztes)! - Caddy: hold requests while a container restarts
+
+- [`115304b`](https://github.com/bztes/vibes-hamn/commit/115304bdfddb10f4a75fcddf6890aba69a44275b) Thanks [@bztes](https://github.com/bztes)! - Restic: stop the whole project during backups with docker compose
+
 ## 0.13.1
 
 ### Patch Changes
