@@ -34,6 +34,13 @@ function lines(source: string): EnvLine[] {
 	});
 }
 
+/** The variables of a dotenv file, values without quotes and trailing comments. */
+export function parseDotenv(source: string): Record<string, string> {
+	return Object.fromEntries(
+		lines(source).flatMap((l) => (l.key ? [[l.key, unquote(l.value.trim())]] : []))
+	);
+}
+
 /** Replaces the values of secret variables with the mask. Use before sending to the browser. */
 export function maskEnv(source: string) {
 	return lines(source)

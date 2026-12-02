@@ -14,6 +14,7 @@ import { checkRoot } from '#lib/server/projects.js';
 import { startMonitor } from '#lib/server/monitor.js';
 import { startScheduler } from '#lib/server/scheduler.js';
 import { syncTemplates } from '#lib/server/templates.js';
+import { startBackups } from '#lib/backup/scheduler.server.js';
 
 export const init: ServerInit = async () => {
 	if (building) return;
@@ -23,6 +24,7 @@ export const init: ServerInit = async () => {
 	startMonitor();
 	startScheduler();
 	syncTemplates();
+	void startBackups();
 };
 
 const PUBLIC = ['/login', '/setup'];

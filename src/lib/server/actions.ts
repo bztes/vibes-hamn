@@ -8,7 +8,8 @@ import { checkProjectUpdates } from './updates';
 import { notify, notifyJobFailed } from './notify';
 import { logActivity } from './db';
 import { getConfig } from './config';
-import { beforeAction, beforeUp } from './templates';
+import { beforeUp } from './templates';
+import { backupBeforeUpdate } from '#lib/backup/backup.server.js';
 
 export const PROJECT_ACTIONS = ['up', 'down', 'stop', 'restart', 'pull', 'update'] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
@@ -46,6 +47,15 @@ async function pruneOldImages(ctx: JobContext, before: Set<string>, project: Pro
 	}
 }
 
+/** Creates and starts the containers of a project (a deploy) in a running job. */
+export async function composeUp(project: ProjectInfo, ctx: JobContext, services: string[] = []) {
+	// templates prepare host resources, e.g. the external caddy network
+	await beforeUp(project, ctx.log);
+	await ctx.exec('docker', ['compose', 'up', '-d', '--remove-orphans', ...services], {
+		cwd: project.dir
+	});
+}
+
 export async function runProjectAction(
 	name: string,
 	action: ProjectAction,
@@ -61,17 +71,11 @@ export async function runProjectAction(
 
 	return startJob(project.name, label, user, async (ctx) => {
 		const dc = (args: string[]) => ctx.exec('docker', ['compose', ...args], { cwd: project.dir });
-		const upArgs = ['up', '-d', '--remove-orphans', ...services];
 		try {
-			// e.g. the restic template backs up before an update
-			await beforeAction(project, action, ctx);
-			if (action === 'up' || action === 'update' || action === 'restart') {
-				// templates prepare host resources, e.g. the external caddy network
-				await beforeUp(project, ctx.log);
-			}
+			if (action === 'update') await backupBeforeUpdate(project, ctx);
 			switch (action) {
 				case 'up':
-					await dc(upArgs);
+					await composeUp(project, ctx, services);
 					// images may have been pulled for the first time
 					await checkProjectUpdates(project, { silent: true }).catch(() => {});
 					break;
@@ -82,6 +86,7 @@ export async function runProjectAction(
 					await dc(['stop', ...services]);
 					break;
 				case 'restart':
+					await beforeUp(project, ctx.log);
 					await dc(['restart', ...services]);
 					break;
 				case 'pull':
@@ -91,7 +96,7 @@ export async function runProjectAction(
 				case 'update': {
 					const before = await usedImageIds(project);
 					await dc(['pull', ...services]);
-					await dc(upArgs);
+					await composeUp(project, ctx, services);
 					if (getConfig().pruneImagesAfterUpdate) await pruneOldImages(ctx, before, project);
 					await checkProjectUpdates(project, { silent: true }).catch(() => {});
 					ctx.log('\n\x1b[32m✔ Update finished\x1b[0m\n');

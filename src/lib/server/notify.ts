@@ -156,6 +156,9 @@ export async function notify(event: NotificationEvent) {
 	);
 }
 
+/** The title of the notification (and activity) of a failed job of a project. */
+export const failedTitle = (label: string, project: string) => `${label} of ${project} failed`;
+
 /** Notifies that the job of a project failed, with the error and the end of the job output. */
 export function notifyJobFailed(
 	ctx: JobContext,
@@ -168,7 +171,7 @@ export function notifyJobFailed(
 	return notify({
 		type,
 		project,
-		title: `${label} of ${project} failed`,
+		title: failedTitle(label, project),
 		// eslint-disable-next-line no-control-regex
 		message: `${message}\n\n${ctx.job.output.replace(/\x1b\[[0-9;]*m/g, '').slice(-1500)}`
 	});

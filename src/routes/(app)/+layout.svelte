@@ -2,6 +2,7 @@
 	import {
 		Bell,
 		Boxes,
+		DatabaseBackup,
 		LoaderCircle,
 		LogOut,
 		Menu,
@@ -54,6 +55,12 @@
 			label: 'Resources',
 			icon: Waypoints,
 			match: (p: string) => p.startsWith('/resources')
+		},
+		{
+			href: '/backups',
+			label: 'Backups',
+			icon: DatabaseBackup,
+			match: (p: string) => p.startsWith('/backups')
 		},
 		{
 			href: '/notifications',

@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { FolderSearch, Save } from '@lucide/svelte';
-	import { checkExclude, saveBackup } from './restic.remote';
+	import { checkExclude, saveBackup } from './backup.remote';
 	import ExcludePicker from './ExcludePicker.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ErrorOutput from '#lib/components/ui/ErrorOutput.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
-	import Input from '#lib/components/ui/Input.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
 	import TagInput from '#lib/components/ui/TagInput.svelte';
 	import CodeEditor, { type LineNote } from '#lib/components/ui/CodeEditor.svelte';
@@ -22,7 +22,7 @@
 		hasDatabase,
 		dir,
 		repositories,
-		folderOnly = false
+		schedules
 	}: {
 		name: string;
 		settings: ResticSettings | null;
@@ -30,15 +30,26 @@
 		/** a database service: the project is stopped during backups by default */
 		hasDatabase: boolean;
 		dir: string;
-		/** the repositories of the restic project, `default` first */
+		/** the repositories that exist */
 		repositories: string[];
-		/** only the project folder is backed up (the restic project) */
-		folderOnly?: boolean;
+		/** the schedules a project can join */
+		schedules: { name: string; calendar: string; next: string | null; problem: string | null }[];
 	} = $props();
 
 	// the parent re-mounts this component when the stored settings change
 	// svelte-ignore state_referenced_locally
-	const initial = settings ?? { ...DEFAULT_SETTINGS, stop: hasDatabase };
+	const initial = settings ?? {
+		...DEFAULT_SETTINGS,
+		stop: hasDatabase,
+		// the default one, else the first one
+		schedule: schedules.some((s) => s.name === DEFAULT_SETTINGS.schedule)
+			? DEFAULT_SETTINGS.schedule
+			: (schedules[0]?.name ?? ''),
+		// the default one, else the first one
+		repositories: repositories.includes(DEFAULT_SETTINGS.repositories[0])
+			? DEFAULT_SETTINGS.repositories
+			: repositories.slice(0, 1)
+	};
 	// excluded volumes that don't exist (anymore) stay in the list
 	// svelte-ignore state_referenced_locally
 	const allVolumes = [...new Set([...volumes, ...initial.excludeVolumes])].sort();
@@ -121,6 +132,8 @@
 				}
 			: null
 	);
+	const chosen = $derived(schedules.find((s) => s.name === form.schedule));
+
 	const missing = (repo: string) =>
 		repositories.includes(repo) ? undefined : 'This repository does not exist';
 	const dirty = $derived(JSON.stringify(draft) !== stored);
@@ -153,16 +166,36 @@
 		<Switch
 			bind:checked={form.enabled}
 			label="Back up this project"
-			description="Adds a resticprofile profile for this project."
+			description="With the other projects of its schedule, one after the other."
 		/>
 
 		{#if form.enabled}
-			<Field
-				label="Schedule"
-				hint="resticprofile syntax, e.g. daily, hourly, *-*-* 03:00 or Mon..Fri 22:30. Empty = manual backups only."
-				for="restic-schedule"
-			>
-				<Input id="restic-schedule" bind:value={form.schedule} placeholder="daily" mono />
+			<Field label="Schedule" for="restic-schedule">
+				<Select id="restic-schedule" bind:value={form.schedule}>
+					{#each schedules as s (s.name)}
+						<option value={s.name}>{s.name} · {s.calendar}</option>
+					{/each}
+					{#if form.schedule && !chosen}
+						<option value={form.schedule}>{form.schedule} (does not exist)</option>
+					{/if}
+					<option value="">Manual backups only</option>
+				</Select>
+				<p
+					class={[
+						'text-xs',
+						form.schedule && !chosen ? 'text-red-600 dark:text-red-400' : 'text-zinc-500'
+					]}
+				>
+					{#if form.schedule && !chosen}
+						This schedule does not exist: choose another one.
+					{:else if chosen?.problem}
+						Invalid schedule: {chosen.problem}
+					{:else if chosen}
+						{chosen.next ? `Next run ${new Date(chosen.next).toLocaleString()}` : 'Never runs'}
+						· its projects are backed up one after the other.
+					{/if}
+					<a href="/backups" class="text-link hover:underline">Manage schedules</a>
+				</p>
 			</Field>
 			<Switch
 				bind:checked={form.beforeUpdate}
@@ -170,10 +203,10 @@
 				description="Also before auto updates. The update is cancelled when the backup fails."
 			/>
 
-			{#if repositories.length > 1 || form.repositories.some(missing)}
+			{#if repositories.length > 1 || form.repositories.some(missing) || !form.repositories.length}
 				<Field
 					label="Repositories"
-					hint="Backed up to each, in this order. The first one runs the schedule."
+					hint="Backed up to each, in this order."
 					for="restic-repositories"
 				>
 					<TagInput
@@ -210,35 +243,33 @@
 			</Field>
 			<ExcludePicker bind:open={picking} {name} {dir} {patterns} ontoggle={toggleExclude} />
 
-			{#if !folderOnly}
-				<div class="grid gap-2">
-					<p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Volumes</p>
-					{#if allVolumes.length === 0}
-						<p class="text-xs text-zinc-500">
-							This project has no volumes (yet). Volumes show up here once they were created by a
-							deploy.
-						</p>
-					{:else}
-						<div class="grid gap-2 sm:grid-cols-2">
-							{#each allVolumes as volume (volume)}
-								<Switch
-									bind:checked={form.included[volume]}
-									label={volume}
-									description={volumes.includes(volume) ? undefined : 'does not exist'}
-								/>
-							{/each}
-						</div>
-					{/if}
-				</div>
+			<div class="grid gap-2">
+				<p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Volumes</p>
+				{#if allVolumes.length === 0}
+					<p class="text-xs text-zinc-500">
+						This project has no volumes (yet). Volumes show up here once they were created by a
+						deploy.
+					</p>
+				{:else}
+					<div class="grid gap-2 sm:grid-cols-2">
+						{#each allVolumes as volume (volume)}
+							<Switch
+								bind:checked={form.included[volume]}
+								label={volume}
+								description={volumes.includes(volume) ? undefined : 'does not exist'}
+							/>
+						{/each}
+					</div>
+				{/if}
+			</div>
 
-				<Switch
-					bind:checked={form.stop}
-					label="Stop the project during backups"
-					description={hasDatabase && !form.stop
-						? 'Recommended: a database may be backed up inconsistently while it runs.'
-						: 'For a consistent backup, e.g. of a database. A first backup runs while the project runs, so it is down only for a short time.'}
-				/>
-			{/if}
+			<Switch
+				bind:checked={form.stop}
+				label="Stop the project during backups"
+				description={hasDatabase && !form.stop
+					? 'Recommended: a database may be backed up inconsistently while it runs.'
+					: 'For a consistent backup, e.g. of a database or SQLite. A first backup runs while the project runs, so it is down only for a short time.'}
+			/>
 		{/if}
 
 		{#if problem}
@@ -250,7 +281,10 @@
 				variant="primary"
 				onclick={save}
 				loading={saving}
-				disabled={!dirty || saving || draft?.repositories.length === 0}><Save /> Save</Button
+				disabled={!dirty ||
+					saving ||
+					draft?.repositories.length === 0 ||
+					(!!form.schedule && !chosen)}><Save /> Save</Button
 			>
 		</div>
 	</div>

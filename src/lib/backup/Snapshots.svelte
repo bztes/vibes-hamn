@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ArchiveArrowUp, DatabaseBackup, RefreshCw, Trash2 } from '@lucide/svelte';
-	import { backupNow, deleteSnapshot, getSnapshots, restoreSnapshot } from './restic.remote';
+	import { backupNow, deleteSnapshot, getSnapshots, restoreSnapshot } from './backup.remote';
 	import { watchJobs } from '#lib/remote/projects.remote.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Alert from '#lib/components/ui/Alert.svelte';
@@ -19,14 +19,14 @@
 		dir,
 		enabled,
 		canRestore,
-		resticProject
+		next
 	}: {
 		name: string;
 		dir: string;
 		enabled: boolean;
 		canRestore: boolean;
-		/** project that runs restic, its Restic tab removes locks */
-		resticProject: string | null;
+		/** ISO time of the next scheduled backup */
+		next: string | null;
 	} = $props();
 
 	const query = $derived(getSnapshots(name));
@@ -173,9 +173,7 @@
 
 <Card
 	title="Snapshots"
-	description={multi
-		? 'Backups of this project in its restic repositories.'
-		: 'Backups of this project in the restic repository.'}
+	description={`Backups of this project in ${multi ? 'its repositories' : 'the repository'}.${next ? ` Next backup ${new Date(next).toLocaleString()}.` : ''}`}
 >
 	{#snippet actions()}
 		<Button
@@ -204,12 +202,10 @@
 			{/if}
 			<pre
 				class="overflow-x-auto font-mono text-xs whitespace-pre-wrap text-red-600 dark:text-red-400">{e.error}</pre>
-			{#if locked(e.error) && resticProject}
+			{#if locked(e.error)}
 				<p class="text-sm text-zinc-600 dark:text-zinc-400">
 					A crashed backup can leave a lock behind. Remove stale locks in the
-					<a href="/projects/{resticProject}/restic" class="text-link hover:underline"
-						>Restic tab of {resticProject}</a
-					>.
+					<a href="/backups#repositories" class="text-link hover:underline">Backups page</a>.
 				</p>
 			{/if}
 		</div>

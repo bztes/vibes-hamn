@@ -2,6 +2,7 @@
 	import {
 		CircleArrowUp,
 		Boxes,
+		DatabaseBackup,
 		Download,
 		ExternalLink,
 		FileCode,
@@ -66,6 +67,12 @@
 			},
 			{ href: `${base}/files`, label: 'Files', icon: FolderOpen, unsaved: unsaved('files') },
 			...extraTabs.map((t) => ({ ...t, href: `${base}/${t.id}`, unsaved: unsaved(t.id) })),
+			{
+				href: `${base}/backups`,
+				label: 'Backups',
+				icon: DatabaseBackup,
+				unsaved: unsaved('backups')
+			},
 			{ href: `${base}/logs`, label: 'Logs', icon: ScrollText },
 			{ href: `${base}/resources`, label: 'Images & Volumes', icon: Layers },
 			{ href: `${base}/activity`, label: 'Activity', icon: RotateCcwClock },

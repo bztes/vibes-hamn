@@ -1,28 +1,24 @@
 <script lang="ts">
 	import { Save } from '@lucide/svelte';
-	import { saveRepositorySettings } from './restic.remote';
+	import { saveRepositorySettings } from './backup.remote';
 	import Button from '#lib/components/ui/Button.svelte';
 	import ErrorOutput from '#lib/components/ui/ErrorOutput.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
 	import { toast } from '#lib/components/ui/toast.svelte.js';
-	import { DEFAULT_PRUNE_SCHEDULE, type RepositorySettings } from './restic';
+	import { DEFAULT_PRUNE_SCHEDULE, DEFAULT_RETENTION, type RepositorySettings } from './restic';
 
-	let {
-		name,
-		repository,
-		settings
-	}: { name: string; repository: string; settings: RepositorySettings } = $props();
+	let { repository, settings }: { repository: string; settings: RepositorySettings } = $props();
 
 	// the parent re-mounts this component when the stored settings change
 	// svelte-ignore state_referenced_locally
 	const initial = settings;
 	let form = $state({
 		appendOnly: initial.retention === null,
-		keepDaily: initial.retention?.keepDaily ?? 7,
-		keepWeekly: initial.retention?.keepWeekly ?? 4,
-		keepMonthly: initial.retention?.keepMonthly ?? 6,
+		keepDaily: initial.retention?.keepDaily ?? DEFAULT_RETENTION.keepDaily,
+		keepWeekly: initial.retention?.keepWeekly ?? DEFAULT_RETENTION.keepWeekly,
+		keepMonthly: initial.retention?.keepMonthly ?? DEFAULT_RETENTION.keepMonthly,
 		prune: initial.retention === null || initial.pruneSchedule !== '',
 		pruneSchedule: initial.pruneSchedule || DEFAULT_PRUNE_SCHEDULE
 	});
@@ -49,7 +45,7 @@
 		saving = true;
 		problem = null;
 		try {
-			const res = await saveRepositorySettings({ name, repository, ...draft });
+			const res = await saveRepositorySettings({ repository, ...draft });
 			if (res.error) problem = res.error;
 			else toast.success(`Settings of ${repository} saved`);
 		} catch (e) {
@@ -92,7 +88,7 @@
 			{#if form.prune}
 				<Field
 					label="Prune schedule"
-					hint="resticprofile syntax, e.g. Sun 04:00 or *-*-01 03:00."
+					hint="e.g. Sun 04:00 or *-*-01 03:00. Waits for running backups."
 					for="{id}-prune"
 				>
 					<Input

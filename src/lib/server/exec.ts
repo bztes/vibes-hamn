@@ -90,13 +90,16 @@ export class CommandError extends Error {
 	}
 }
 
+/** The error of a failed command: the end of its output, or `what` and the exit code. */
+export function commandError(result: RunResult, what: string) {
+	const msg = (result.stderr || result.stdout).trim().split('\n').slice(-5).join('\n');
+	return new CommandError(msg || `${what} exited with ${result.code}`, result);
+}
+
 /** Like `run`, but throws when the exit code is not 0. */
 export async function runOk(cmd: string, args: string[], opts: RunOptions = {}) {
 	const result = await run(cmd, args, opts);
-	if (result.code !== 0) {
-		const msg = (result.stderr || result.stdout).trim().split('\n').slice(-5).join('\n');
-		throw new CommandError(msg || `${cmd} ${args[0]} exited with ${result.code}`, result);
-	}
+	if (result.code !== 0) throw commandError(result, `${cmd} ${args[0]}`);
 	return result;
 }
 

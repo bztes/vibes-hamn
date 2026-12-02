@@ -1,30 +1,48 @@
+<script lang="ts" module>
+	import { DEFAULT_RETENTION } from './restic';
+
+	export interface RepositoryValues {
+		/** folder on this host or restic repository string */
+		repository: string;
+		/** credentials of a rest: repository */
+		restUser: string;
+		restPassword: string;
+		/** encrypts the repository */
+		password: string;
+		/** `KEY=value` lines, e.g. credentials of S3 */
+		env: string;
+		keepDaily: number;
+		keepWeekly: number;
+		keepMonthly: number;
+		/** the repository refuses deletes: no retention and no prune */
+		appendOnly: boolean;
+	}
+
+	export const blankRepository = (): RepositoryValues => ({
+		repository: '',
+		restUser: '',
+		restPassword: '',
+		password: '',
+		env: '',
+		...DEFAULT_RETENTION,
+		appendOnly: false
+	});
+</script>
+
 <script lang="ts">
 	import { CircleCheck } from '@lucide/svelte';
 	import Field from '#lib/components/ui/Field.svelte';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Switch from '#lib/components/ui/Switch.svelte';
-	import type { ResticValues } from './index';
-	import {
-		DEFAULT_REPOSITORY,
-		parseRepository,
-		passwordFile as defaultPasswordFile
-	} from './restic';
+	import CodeEditor from '#lib/components/ui/CodeEditor.svelte';
+	import { parseEnv, parseRepository } from './restic';
 
-	let {
-		values = $bindable(),
-		intro = true,
-		passwordFile = defaultPasswordFile(DEFAULT_REPOSITORY)
-	}: {
-		values: ResticValues;
-		/** where the password is stored, in conf/ */
-		passwordFile?: string;
-		/** explains the restic project (off when adding a repository to it) */
-		intro?: boolean;
-	} = $props();
+	let { values = $bindable() }: { values: RepositoryValues } = $props();
 
 	const info = $derived(parseRepository(values.repository));
 	const rest = $derived(info?.backend === 'rest');
+	const envProblem = $derived(parseEnv(values.env).problem);
 </script>
 
 <div class="grid gap-5">
@@ -54,7 +72,6 @@
 							<span>
 								<span class="font-medium text-zinc-700 dark:text-zinc-300">{info.label}</span>
 								<code class="font-mono break-all">{info.location}</code>
-								{#if info.backend === 'local'}— mounted into the container{/if}
 							</span>
 						</span>
 					{/if}
@@ -70,31 +87,47 @@
 				autocomplete="new-password"
 			/>
 		</Field>
-		<Field
-			label="REST server username"
-			hint={rest
-				? 'Leave empty if the server runs without --htpasswd-file'
-				: 'Only for rest: repositories'}
-			for="restic-rest-user"
-		>
-			<Input
-				id="restic-rest-user"
-				bind:value={values.restUser}
-				disabled={!rest}
-				autocomplete="off"
-				spellcheck={false}
-			/>
-		</Field>
-		<Field label="REST server password" for="restic-rest-password">
-			<Input
-				id="restic-rest-password"
-				bind:value={values.restPassword}
-				disabled={!rest}
-				type="password"
-				autocomplete="new-password"
-			/>
-		</Field>
+		{#if rest}
+			<Field
+				label="REST server username"
+				hint="Leave empty if the server runs without --htpasswd-file"
+				for="restic-rest-user"
+			>
+				<Input
+					id="restic-rest-user"
+					bind:value={values.restUser}
+					autocomplete="off"
+					spellcheck={false}
+				/>
+			</Field>
+			<Field label="REST server password" for="restic-rest-password">
+				<Input
+					id="restic-rest-password"
+					bind:value={values.restPassword}
+					type="password"
+					autocomplete="new-password"
+				/>
+			</Field>
+		{/if}
 	</div>
+
+	{#if info && !rest && info.backend !== 'local'}
+		<Field
+			label="Environment"
+			hint="Credentials of the repository, one KEY=value per line, e.g. AWS_ACCESS_KEY_ID or B2_ACCOUNT_KEY."
+		>
+			<CodeEditor
+				bind:value={values.env}
+				language="text"
+				minLines={3}
+				maxLines={8}
+				placeholder="AWS_ACCESS_KEY_ID=…&#10;AWS_SECRET_ACCESS_KEY=…"
+			/>
+			{#if envProblem}
+				<p class="text-xs text-red-600 dark:text-red-400">{envProblem}</p>
+			{/if}
+		</Field>
+	{/if}
 
 	<Switch
 		bind:checked={values.appendOnly}
@@ -116,18 +149,8 @@
 		</div>
 	{/if}
 
-	<p class="text-sm text-zinc-500" hidden={!intro}>
-		Runs resticprofile on a schedule. Every project gets a
-		<span class="font-medium text-zinc-700 dark:text-zinc-300">Backups</span> tab to back up its
-		folder and volumes. Hamn writes the profiles to
-		<code class="font-mono text-xs">conf/projects.yaml</code>;
-		<code class="font-mono text-xs">conf/profiles.yaml</code> is yours for the repository, retention
-		and prune schedule. Credentials of remote repositories (including the REST server) go into the
-		<code class="font-mono text-xs">.env</code> file.
-	</p>
-
 	<Alert size="sm">
-		Keep a copy of the password (<code class="font-mono text-xs">conf/{passwordFile}</code>)
-		somewhere else. Without it the backups can't be restored.
+		Keep a copy of the password somewhere else. Without it the backups can't be restored — also not
+		when Hamn's data folder is lost.
 	</Alert>
 </div>
