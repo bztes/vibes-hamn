@@ -123,9 +123,13 @@ describe('caddyfile', () => {
 				section: { domains: [{ service: 'app', port: 80, domains: ['a.dev', 'b.dev'] }] }
 			}
 		]);
-		expect(out).toContain('a.dev, b.dev {\n\treverse_proxy blog-app-1:80\n}');
+		expect(out).toContain(
+			'a.dev, b.dev {\n\treverse_proxy blog-app-1:80 {\n\t\tlb_try_duration 60s\n\t}\n}'
+		);
 		// a.dev is already served by Blog
-		expect(out).toContain('c.dev {\n\treverse_proxy my-web:3000\n}');
+		expect(out).toContain(
+			'c.dev {\n\treverse_proxy my-web:3000 {\n\t\tlb_try_duration 60s\n\t}\n}'
+		);
 	});
 });
 

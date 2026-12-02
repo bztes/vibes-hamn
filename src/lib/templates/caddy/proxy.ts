@@ -419,7 +419,10 @@ export function caddySites(sources: SiteSource[]) {
 				lines.push(
 					`# ${project} / ${route.service}`,
 					`${domains.join(', ')} {`,
-					`\treverse_proxy ${host}:${route.port}`,
+					// a stopped container (e.g. during a backup) delays requests instead of failing them
+					`\treverse_proxy ${host}:${route.port} {`,
+					'\t\tlb_try_duration 60s',
+					'\t}',
 					'}',
 					''
 				);
