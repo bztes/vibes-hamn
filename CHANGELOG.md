@@ -1,5 +1,11 @@
 # @bztes/vibes-dockit
 
+## 0.15.1
+
+### Patch Changes
+
+- [`69da26e`](https://github.com/bztes/vibes-hamn/commit/69da26e40313b7251eac2e78a81f0d4f12f2b0e3) Thanks [@bztes](https://github.com/bztes)! - Check for updates of services that have both `build:` and `image:`
+
 ## 0.15.0
 
 ### Minor Changes
