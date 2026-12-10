@@ -55,6 +55,9 @@ async function getToken(ref: ImageRef, challenge: string): Promise<string | null
 	return `Bearer ${token}`;
 }
 
+/** The registry has no such tag, or denies it: registries answer 401/403 for unknown repos too. */
+export class ManifestNotFoundError extends Error {}
+
 export async function getRemoteDigest(ref: ImageRef): Promise<string> {
 	const url = `https://${registryHost(ref.registry)}/v2/${ref.repository}/manifests/${ref.tag}`;
 	const request = (auth: string | null, method: 'HEAD' | 'GET') =>
@@ -87,8 +90,9 @@ export async function getRemoteDigest(ref: ImageRef): Promise<string> {
 		}
 		res = get;
 	}
-	if (res.status === 401 || res.status === 403) throw new Error('access denied by registry');
-	if (res.status === 404) throw new Error('tag not found in registry');
+	if (res.status === 401 || res.status === 403)
+		throw new ManifestNotFoundError('access denied by registry');
+	if (res.status === 404) throw new ManifestNotFoundError('tag not found in registry');
 	if (res.status === 429) throw new Error('registry rate limit reached');
 	throw new Error(`registry responded with ${res.status}`);
 }

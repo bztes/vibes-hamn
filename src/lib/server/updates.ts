@@ -4,7 +4,7 @@ import { updateCheck, type UpdateCheck } from './db/schema';
 import { inspectImage, localDigestFor, parseImageRef } from './docker';
 import { resolveServices } from './compose';
 import { listProjects, loadProject, type ProjectInfo } from './projects';
-import { getRemoteDigest } from './registry';
+import { getRemoteDigest, ManifestNotFoundError } from './registry';
 import { notify } from './notify';
 
 export async function getUpdateChecks(project?: string): Promise<UpdateCheck[]> {
@@ -13,13 +13,21 @@ export async function getUpdateChecks(project?: string): Promise<UpdateCheck[]> 
 		: db.select().from(updateCheck);
 }
 
-async function checkImage(image: string) {
+/** `buildable`: a service also has `build:`, so the image may exist only locally. */
+async function checkImage(image: string, buildable: boolean) {
 	const ref = parseImageRef(image);
 	if (ref.digest)
 		return { status: 'pinned' as const, localDigest: ref.digest, remoteDigest: ref.digest };
-	const local = await inspectImage(image);
+	const [local, remoteDigest] = await Promise.all([
+		inspectImage(image),
+		getRemoteDigest(ref).catch((e) => {
+			// a name for a local build that was never pushed is not an error
+			if (buildable && e instanceof ManifestNotFoundError) return null;
+			throw e;
+		})
+	]);
 	const localDigest = local ? localDigestFor(local, image) : null;
-	const remoteDigest = await getRemoteDigest(ref);
+	if (remoteDigest === null) return { status: 'unknown' as const, localDigest, remoteDigest };
 	if (!local) {
 		// not pulled yet → pulling would get something new
 		return { status: 'available' as const, localDigest: null, remoteDigest };
@@ -39,26 +47,31 @@ async function checkImage(image: string) {
 /** Checks all images of a project and stores the result. Returns images with a new update. */
 export async function checkProjectUpdates(project: ProjectInfo, { silent = false } = {}) {
 	const services = await resolveServices(project);
-	const images = new Map<string, string[]>();
+	// Services with both `build:` and `image:` are checked too: compose pulls their image
+	// like any other (`--build` only builds it), e.g. released images with a dev fallback.
+	const images = new Map<string, { names: string[]; buildable: boolean }>();
 	for (const s of services) {
-		if (!s.image || s.build) continue;
-		images.set(s.image, [...(images.get(s.image) ?? []), s.name]);
+		if (!s.image) continue;
+		const entry = images.get(s.image) ?? { names: [], buildable: false };
+		entry.names.push(s.name);
+		entry.buildable ||= s.build;
+		images.set(s.image, entry);
 	}
 
 	const existing = new Map((await getUpdateChecks(project.name)).map((r) => [r.image, r]));
 	const fresh: UpdateCheck[] = [];
 
-	for (const [image, svc] of images) {
+	for (const [image, { names, buildable }] of images) {
 		const id = `${project.name}|${image}`;
 		const prev = existing.get(image);
 		let row: UpdateCheck;
 		try {
-			const result = await checkImage(image);
+			const result = await checkImage(image, buildable);
 			row = {
 				id,
 				project: project.name,
 				image,
-				services: svc.join(','),
+				services: names.join(','),
 				...result,
 				notifiedDigest: prev?.notifiedDigest ?? null,
 				error: null,
@@ -69,7 +82,7 @@ export async function checkProjectUpdates(project: ProjectInfo, { silent = false
 				id,
 				project: project.name,
 				image,
-				services: svc.join(','),
+				services: names.join(','),
 				status: 'error',
 				localDigest: prev?.localDigest ?? null,
 				remoteDigest: prev?.remoteDigest ?? null,
