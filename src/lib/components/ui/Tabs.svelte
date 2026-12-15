@@ -16,7 +16,7 @@
 </script>
 
 <nav
-	class="-mb-px flex scrollbar-thin gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800"
+	class="-mb-px flex scrollbar-thin gap-1 overflow-x-auto shadow-[inset_0_-1px] shadow-zinc-200 dark:shadow-zinc-800"
 >
 	{#each tabs as tab (tab.href)}
 		{@const active = page.url.pathname === tab.href}
@@ -25,7 +25,7 @@
 			aria-current={active ? 'page' : undefined}
 			class={[
 				'relative flex items-center gap-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors',
-				'after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:transition-colors',
+				'after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors',
 				active
 					? 'text-zinc-900 after:bg-primary dark:text-zinc-100'
 					: 'text-zinc-500 after:bg-transparent hover:text-zinc-800 dark:hover:text-zinc-200'
