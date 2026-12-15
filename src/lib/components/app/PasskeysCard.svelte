@@ -168,7 +168,9 @@
 		<form id="passkey-form" class="grid gap-4" onsubmit={submit}>
 			{#if confirm === 'done'}
 				<p class="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
-					<CircleCheck class="size-4" /> Confirmed. Now {dialog.kind === 'remove' ? 'remove' : 'add'} the passkey.
+					<CircleCheck class="size-4" /> Confirmed. Now {dialog.kind === 'remove'
+						? 'remove'
+						: 'add'} the passkey.
 				</p>
 			{/if}
 			{#if dialog.kind === 'remove'}
