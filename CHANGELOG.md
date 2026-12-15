@@ -1,5 +1,11 @@
 # @bztes/vibes-dockit
 
+## 0.16.1
+
+### Patch Changes
+
+- [`c9706b2`](https://github.com/bztes/vibes-hamn/commit/c9706b253c9c3474d1839cdd56ee537209abf525) Thanks [@bztes](https://github.com/bztes)! - Accept email addresses without a top-level domain, such as user@localhost
+
 ## 0.16.0
 
 ### Minor Changes
