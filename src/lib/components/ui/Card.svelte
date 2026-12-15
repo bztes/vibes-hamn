@@ -3,7 +3,7 @@
 
 	export const card = tv({
 		slots: {
-			root: 'rounded-lg border border-zinc-200 bg-white shadow-xs dark:border-zinc-800/80 dark:bg-zinc-900/60',
+			root: 'min-w-0 rounded-lg border border-zinc-200 bg-white shadow-xs dark:border-zinc-800/80 dark:bg-zinc-900/60',
 			header:
 				'flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800/80',
 			title: 'text-sm font-semibold text-zinc-900 dark:text-zinc-100',
