@@ -102,9 +102,13 @@ export const renameUserPasskey = command(
 	}
 );
 
-/** Removes a passkey. Returns what the browser needs to forget it too. */
+/**
+ * Removes a passkey. Needs a recent sign-in or confirmation, like adding one.
+ * Returns what the browser needs to forget it too.
+ */
 export const deletePasskey = command(v.string(), async (id) => {
 	const me = requireUserCommand();
+	if (!(await isRecentlyVerified())) error(403, 'confirm-required');
 	await removePasskey(me.id, id);
 	void getPasskeys().refresh();
 	return signalInfo(me.id);
