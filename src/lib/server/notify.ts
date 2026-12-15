@@ -63,15 +63,20 @@ export function smtpTransport(c: SmtpSettings) {
 	});
 }
 
-async function sendEmail(channel: Extract<Channel, { type: 'email' }>, event: NotificationEvent) {
+/** Sends a Hamn email through the configured SMTP server. */
+export async function sendMail(to: string, subject: string, text: string) {
 	const c = getConfig().smtp;
 	if (!c) throw new Error('No SMTP server configured (Settings → Email)');
 	await smtpTransport(c).sendMail({
 		from: c.from,
-		to: channel.config.to,
-		subject: `[Hamn] ${event.title}`,
-		text: `${event.message}\n\n— Hamn`
+		to,
+		subject: `[Hamn] ${subject}`,
+		text: `${text}\n\n— Hamn`
 	});
+}
+
+async function sendEmail(channel: Extract<Channel, { type: 'email' }>, event: NotificationEvent) {
+	await sendMail(channel.config.to, event.title, event.message);
 }
 
 async function sendWebhook(

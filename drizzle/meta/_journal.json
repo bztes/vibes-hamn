@@ -22,6 +22,13 @@
       "when": 1795772538780,
       "tag": "0002_mfa",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797322410987,
+      "tag": "0003_passwordless",
+      "breakpoints": true
     }
   ]
 }

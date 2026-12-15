@@ -1,7 +1,8 @@
 <script lang="ts">
 	import {
-		KeyRound,
+		Fingerprint,
 		LogIn,
+		Mail,
 		Plug,
 		Save,
 		ShieldCheck,
@@ -24,8 +25,8 @@
 		createUser,
 		deleteUser,
 		listUsers,
-		resetMfa,
-		resetPassword,
+		resetPasskeys,
+		setEmail,
 		setRole
 	} from '#lib/remote/users.remote.js';
 	import { getSystemInfo } from '#lib/remote/projects.remote.js';
@@ -122,9 +123,9 @@
 		}
 	}
 
-	let resetFor = $state<{ id: string; username: string } | null>(null);
-	let resetOpen = $state(false);
-	let newPassword = $state('');
+	let emailFor = $state<{ id: string; username: string } | null>(null);
+	let emailOpen = $state(false);
+	let newEmail = $state('');
 
 	async function changeRole(id: string, role: 'admin' | 'user') {
 		try {
@@ -146,32 +147,36 @@
 		}
 	}
 
-	async function removeMfa(id: string, username: string) {
+	async function removePasskeys(id: string, username: string) {
 		const ok = await confirm({
-			title: `Turn off two-factor auth for ${username}?`,
-			description:
-				'Their authenticator app and recovery codes stop working and they are logged out.',
-			confirmLabel: 'Turn off',
+			title: `Remove all passkeys of ${username}?`,
+			description: 'They are logged out and can sign in again with an email link.',
+			confirmLabel: 'Remove',
 			danger: true
 		});
 		if (!ok) return;
 		try {
-			await resetMfa(id);
-			toast.success(`Two-factor auth of ${username} turned off`);
+			await resetPasskeys(id);
+			toast.success(`Passkeys of ${username} removed`);
 		} catch (e) {
-			toast.error('Could not turn off two-factor auth', e);
+			toast.error('Could not remove passkeys', e);
 		}
 	}
 
-	async function doReset() {
-		if (!resetFor) return;
+	function editEmail(u: { id: string; username: string; email: string }) {
+		emailFor = u;
+		newEmail = u.email;
+		emailOpen = true;
+	}
+
+	async function saveEmail() {
+		if (!emailFor) return;
 		try {
-			await resetPassword({ id: resetFor.id, password: newPassword });
-			toast.success(`Password of ${resetFor.username} changed`);
-			resetOpen = false;
-			newPassword = '';
+			await setEmail({ id: emailFor.id, email: newEmail });
+			toast.success(`Email of ${emailFor.username} changed`);
+			emailOpen = false;
 		} catch (e) {
-			toast.error('Could not reset password', e);
+			toast.error('Could not change email', e);
 		}
 	}
 </script>
@@ -345,9 +350,14 @@
 						<p class="text-sm font-medium">
 							{u.username}
 							{#if u.id === me?.id}<span class="text-zinc-500">(you)</span>{/if}
-							{#if u.mfa}<Badge tone="success" class="ml-1"><ShieldCheck />2FA</Badge>{/if}
+							{#if u.passkeys}<Badge tone="success" class="ml-1"
+									><Fingerprint />{u.passkeys}
+									{u.passkeys === 1 ? 'passkey' : 'passkeys'}</Badge
+								>{/if}
 						</p>
-						<p class="text-xs text-zinc-500">created {ago(u.createdAt)}</p>
+						<p class="truncate text-xs text-zinc-500">
+							{u.email} · created {ago(u.createdAt)}
+						</p>
 					</div>
 					<div class="w-28">
 						<Select
@@ -359,18 +369,15 @@
 							<option value="user">User</option>
 						</Select>
 					</div>
-					<Button
-						size="icon-sm"
-						variant="ghost"
-						title="Set password"
-						onclick={() => ((resetFor = u), (resetOpen = true))}><KeyRound /></Button
+					<Button size="icon-sm" variant="ghost" title="Change email" onclick={() => editEmail(u)}
+						><Mail /></Button
 					>
-					{#if u.mfa}
+					{#if u.passkeys}
 						<Button
 							size="icon-sm"
 							variant="ghost"
-							title="Turn off two-factor auth"
-							onclick={() => removeMfa(u.id, u.username)}><ShieldOff /></Button
+							title="Remove all passkeys"
+							onclick={() => removePasskeys(u.id, u.username)}><ShieldOff /></Button
 						>
 					{/if}
 					<Button
@@ -400,12 +407,12 @@
 					autocomplete="off"
 				/>
 			</Field>
-			<Field issues={createUser.fields._password.issues()}>
+			<Field issues={createUser.fields.email.issues()}>
 				<Input
-					{...createUser.fields._password.as('password')}
-					placeholder="Password"
+					{...createUser.fields.email.as('email')}
+					placeholder="Email"
 					size="sm"
-					autocomplete="new-password"
+					autocomplete="off"
 				/>
 			</Field>
 			<Select {...createUser.fields.role.as('select')} size="sm">
@@ -455,21 +462,14 @@
 </div>
 
 <Dialog
-	bind:open={resetOpen}
-	title="Set password for {resetFor?.username}"
-	description="The user is signed out on all devices."
+	bind:open={emailOpen}
+	title="Email of {emailFor?.username}"
+	description="Their sign-in links go here. They are signed out on all devices."
 	size="sm"
 >
-	<Input
-		bind:value={newPassword}
-		type="password"
-		placeholder="New password (min. 8 characters)"
-		autocomplete="new-password"
-	/>
+	<Input bind:value={newEmail} type="email" placeholder="name@example.com" autocomplete="off" />
 	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (resetOpen = false)}>Cancel</Button>
-		<Button variant="primary" disabled={newPassword.length < 8} onclick={doReset}
-			>Set password</Button
-		>
+		<Button variant="ghost" onclick={() => (emailOpen = false)}>Cancel</Button>
+		<Button variant="primary" disabled={!newEmail.includes('@')} onclick={saveEmail}>Save</Button>
 	{/snippet}
 </Dialog>

@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type { Channel, EventType } from '../../notifications';
 
 /**
@@ -12,7 +12,8 @@ export const user = sqliteTable('user', {
 		.primaryKey()
 		.$defaultFn(() => crypto.randomUUID()),
 	username: text('username').notNull().unique(),
-	passwordHash: text('password_hash').notNull(),
+	/** where sign-in links and confirmation codes go */
+	email: text('email').notNull().unique(),
 	role: text('role', { enum: ['admin', 'user'] })
 		.notNull()
 		.default('user'),
@@ -27,19 +28,34 @@ export const session = sqliteTable('session', {
 		.notNull()
 		.references(() => user.id, { onDelete: 'cascade' }),
 	expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
-	/** 'mfa' = password ok, second factor still missing */
-	stage: text('stage', { enum: ['full', 'mfa'] })
-		.notNull()
-		.default('full'),
-	/** wrong second-factor codes entered in this (pending) session */
-	mfaFailures: integer('mfa_failures').notNull().default(0)
+	/** last sign-in or "confirm it's you" (null for sessions from older versions) */
+	verifiedAt: integer('verified_at', { mode: 'timestamp' })
 });
 
-export type TotpData = { secret: string; lastStep: number };
-/** sha256 of a one-time recovery code */
-export type RecoveryData = { hash: string };
+/** A sign-in link that was sent out. Works once. */
+export const loginToken = sqliteTable('login_token', {
+	/** sha256 of the token in the link */
+	id: text('id').primaryKey(),
+	userId: text('user_id')
+		.notNull()
+		.references(() => user.id, { onDelete: 'cascade' }),
+	/** where to go after signing in */
+	next: text('next').notNull().default('/'),
+	expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull()
+});
 
-/** Login credentials besides the password (TOTP, recovery codes, later passkeys). */
+/** A WebAuthn credential (its id is the row's `key`); the public key is base64url. */
+export type PasskeyData = {
+	publicKey: string;
+	/** signature counter, 0 for most synced passkeys */
+	counter: number;
+	transports?: string[];
+	/** synced to other devices (password manager, iCloud Keychain, …) */
+	backedUp: boolean;
+	name: string;
+};
+
+/** Login credentials (passkeys). */
 export const credential = sqliteTable(
 	'credential',
 	{
@@ -49,15 +65,22 @@ export const credential = sqliteTable(
 		userId: text('user_id')
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
-		/** totp_pending = setup started but not confirmed with a code yet */
-		type: text('type', { enum: ['totp', 'totp_pending', 'recovery'] }).notNull(),
-		data: text('data', { mode: 'json' }).$type<TotpData | RecoveryData>().notNull(),
+		type: text('type', { enum: ['passkey'] }).notNull(),
+		/**
+		 * What a sign-in looks the credential up by, unique per type (passkey: the
+		 * WebAuthn credential id). Null for types only checked for a known user.
+		 */
+		key: text('key'),
+		data: text('data', { mode: 'json' }).$type<PasskeyData>().notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp' })
 			.notNull()
 			.$defaultFn(() => new Date()),
 		lastUsedAt: integer('last_used_at', { mode: 'timestamp' })
 	},
-	(t) => [index('credential_user_type_idx').on(t.userId, t.type)]
+	(t) => [
+		index('credential_user_type_idx').on(t.userId, t.type),
+		uniqueIndex('credential_type_key_unique').on(t.type, t.key)
+	]
 );
 
 /** Notification channels, owned by a user. The SMTP server is global (config.json). */

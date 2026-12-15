@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/bztes/vibes-hamn/main/.env.example 
 docker compose up -d
 ```
 
-Open `ORIGIN` (e.g. `http://<server>:3000`) and create the admin account. Without `ORIGIN`, form submissions over plain http fail with 403.
+Open `ORIGIN` (e.g. `http://<server>:3000`) and create the admin account. Hamn only works under that URL: sign-in links point to it, and form submissions from any other URL fail with 403.
 
 Keep port 3000 inside your LAN or VPN, don't forward it from the router.
 
@@ -37,12 +37,16 @@ Settings go into `.env` next to `compose.yaml`:
 | Variable          | Description                                                                                    |
 | ----------------- | ---------------------------------------------------------------------------------------------- |
 | `PROJECTS_ROOT`   | **Required.** Absolute path of the folder with the compose projects, e.g. `/home/me/docker`.   |
-| `ORIGIN`          | Only for plain http: the URL Hamn is opened with, e.g. `http://server:3000`.                   |
+| `ORIGIN`          | **Required.** The URL Hamn is opened with, e.g. `http://server:3000`.                          |
 | `DATA_DIR`        | Host path of Hamn's state (settings and SQLite database). Default `./data`.                    |
 | `DOCKER_SOCKET`   | Host path of the docker socket. Set it for rootless docker, e.g. `/run/user/1000/docker.sock`. |
 | `BODY_SIZE_LIMIT` | Max. request size, limits file uploads in the Files tab. Default `1G`.                         |
 
 The projects folder is mounted with the same path as on the host, so relative bind mounts in your compose files keep working. Hamn's state (settings and SQLite database) lives in `./data`, or in `DATA_DIR` if set.
+
+## Signing in
+
+There are no passwords. Sign in with a passkey (add one under Account; needs https or `localhost`) or with a sign-in link sent by email (set up the mail server under Settings → Email). Without a mail server, the link is written to Hamn's log instead: `docker compose logs hamn`. After upgrading from a version with passwords, accounts have a placeholder address (`username@localhost`) whose links also go to the log until the address is changed.
 
 ## Private images
 

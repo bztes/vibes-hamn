@@ -3,43 +3,41 @@ import { error, invalid } from '@sveltejs/kit';
 import { asc, count, eq } from 'drizzle-orm';
 import { command, form, query } from '$app/server';
 import { db } from '#lib/server/db/index.js';
-import { session, user } from '#lib/server/db/schema.js';
-import { hashPassword, requireAdmin } from '#lib/server/auth.js';
-import { removeTotp, usersWithTotp } from '#lib/server/totp.js';
+import { user } from '#lib/server/db/schema.js';
+import { emailFree, requireAdmin } from '#lib/server/auth.js';
+import { passkeyCounts, removeAllPasskeys } from '#lib/server/passkey.js';
+import { email, username } from '#lib/schemas.js';
+import { setUserEmail, signOutEverywhere } from '#lib/server/login-link.js';
 
 export const listUsers = query(async () => {
 	requireAdmin();
-	const [users, withTotp] = await Promise.all([
+	const [users, passkeys] = await Promise.all([
 		db
-			.select({ id: user.id, username: user.username, role: user.role, createdAt: user.createdAt })
+			.select({
+				id: user.id,
+				username: user.username,
+				email: user.email,
+				role: user.role,
+				createdAt: user.createdAt
+			})
 			.from(user)
 			.orderBy(asc(user.createdAt)),
-		usersWithTotp()
+		passkeyCounts()
 	]);
-	return users.map((u) => ({ ...u, mfa: withTotp.has(u.id) }));
+	return users.map((u) => ({ ...u, passkeys: passkeys.get(u.id) ?? 0 }));
 });
 
 export const createUser = form(
-	v.object({
-		username: v.pipe(
-			v.string(),
-			v.trim(),
-			v.toLowerCase(),
-			v.minLength(3, 'At least 3 characters'),
-			v.regex(/^[a-z0-9._-]+$/, 'Only letters, numbers, . _ and -')
-		),
-		_password: v.pipe(v.string(), v.minLength(8, 'At least 8 characters')),
-		role: v.picklist(['admin', 'user'])
-	}),
+	v.object({ username, email, role: v.picklist(['admin', 'user']) }),
 	async (data, issue) => {
 		requireAdmin();
-		const [exists] = await db.select().from(user).where(eq(user.username, data.username));
+		const [[exists], free] = await Promise.all([
+			db.select({ id: user.id }).from(user).where(eq(user.username, data.username)),
+			emailFree(data.email)
+		]);
 		if (exists) invalid(issue.username('Username already taken'));
-		await db.insert(user).values({
-			username: data.username,
-			passwordHash: await hashPassword(data._password),
-			role: data.role
-		});
+		if (!free) invalid(issue.email('Already used by another user'));
+		await db.insert(user).values(data);
 		void listUsers().refresh();
 		return { created: data.username };
 	}
@@ -69,22 +67,26 @@ export const setRole = command(
 	}
 );
 
-export const resetPassword = command(
-	v.object({ id: v.string(), password: v.pipe(v.string(), v.minLength(8)) }),
-	async ({ id, password }) => {
-		requireAdmin();
-		await db
-			.update(user)
-			.set({ passwordHash: await hashPassword(password) })
-			.where(eq(user.id, id));
-		await db.delete(session).where(eq(session.userId, id));
-	}
-);
-
-/** For locked out users: removes their authenticator app and recovery codes. */
-export const resetMfa = command(v.string(), async (id) => {
+/** Where a user's sign-in links go. Signs them out everywhere. */
+export const setEmail = command(v.object({ id: v.string(), email }), async ({ id, email }) => {
 	requireAdmin();
-	await removeTotp(id);
-	await db.delete(session).where(eq(session.userId, id));
+	const [free, [old]] = await Promise.all([
+		emailFree(email, id),
+		db
+			.select({ id: user.id, username: user.username, email: user.email })
+			.from(user)
+			.where(eq(user.id, id))
+	]);
+	if (!free) error(400, 'Already used by another user');
+	if (!old) error(404, 'No such user');
+	if (old.email === email) return;
+	await setUserEmail(old, email);
+	void listUsers().refresh();
+});
+
+/** For users who lost their devices: removes all their passkeys and signs them out. */
+export const resetPasskeys = command(v.string(), async (id) => {
+	requireAdmin();
+	await Promise.all([removeAllPasskeys(id), signOutEverywhere(id)]);
 	void listUsers().refresh();
 });

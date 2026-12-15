@@ -18,11 +18,12 @@
 	<Field label="Username" issues={setup.fields.username.issues()}>
 		<Input {...setup.fields.username.as('text')} autocomplete="username" required />
 	</Field>
-	<Field label="Password" issues={setup.fields._password.issues()} hint="At least 8 characters">
-		<Input {...setup.fields._password.as('password')} autocomplete="new-password" required />
-	</Field>
-	<Field label="Confirm password" issues={setup.fields._confirm.issues()}>
-		<Input {...setup.fields._confirm.as('password')} autocomplete="new-password" required />
+	<Field
+		label="Email"
+		issues={setup.fields.email.issues()}
+		hint="Sign-in links go here. Add a passkey next to sign in without one."
+	>
+		<Input {...setup.fields.email.as('email')} autocomplete="email" required />
 	</Field>
 	<Button type="submit" variant="primary" class="mt-2 w-full" loading={!!setup.pending}>
 		<Rocket /> Create account

@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { error } from '@sveltejs/kit';
@@ -61,19 +61,9 @@ export interface ProjectInfo {
 	compose: Record<string, unknown> | null;
 }
 
-/** Throws when PROJECTS_ROOT is missing or not a directory. Called once at server start. */
-export function checkRoot() {
-	if (!PROJECTS_ROOT) {
-		throw new Error('PROJECTS_ROOT is required, e.g. PROJECTS_ROOT=/home/me/docker');
-	}
-	if (!existsSync(PROJECTS_ROOT) || !statSync(PROJECTS_ROOT).isDirectory()) {
-		throw new Error(`PROJECTS_ROOT ${PROJECTS_ROOT} does not exist or is not a directory`);
-	}
-}
-
-/** absolute path from the PROJECTS_ROOT env var (checked by checkRoot at startup) */
+/** absolute path from the PROJECTS_ROOT env var (validated in src/env.ts at startup) */
 export function getRoot(): string {
-	return PROJECTS_ROOT!;
+	return PROJECTS_ROOT;
 }
 
 export function requireRoot(): string {
