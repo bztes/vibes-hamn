@@ -13,6 +13,6 @@ export const email = v.pipe(
 	v.string(),
 	v.trim(),
 	v.toLowerCase(),
-	v.email('Not a valid email address'),
+	v.rfcEmail('Not a valid email address'),
 	v.maxLength(254, 'Too long')
 );
