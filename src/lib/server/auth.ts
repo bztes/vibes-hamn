@@ -1,10 +1,11 @@
 import { createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { error, redirect } from '@sveltejs/kit';
-import { count, eq, sql } from 'drizzle-orm';
+import { error, invalid, redirect } from '@sveltejs/kit';
+import { and, count, eq, lt, ne, sql } from 'drizzle-orm';
 import { getRequestEvent } from '$app/server';
 import { db } from './db';
 import { session, user } from './db/schema';
+import { Throttle, penalty } from './throttle';
 import { hasTotp } from './totp';
 
 const scrypt = promisify(_scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -39,6 +40,10 @@ export async function userCount() {
 	return row?.n ?? 0;
 }
 
+/** Only paths of this app, so `?to=` can't send anyone elsewhere. */
+export const safeNext = (to: string | null | undefined) =>
+	to && to.startsWith('/') && !to.startsWith('//') && !to.startsWith('/\\') ? to : '/';
+
 /** Re-authentication, e.g. before turning off two-factor auth. */
 export async function checkUserPassword(userId: string, password: string) {
 	const [found] = await db
@@ -47,6 +52,34 @@ export async function checkUserPassword(userId: string, password: string) {
 		.where(eq(user.id, userId));
 	return !!found && (await verifyPassword(password, found.passwordHash));
 }
+
+// --- password guessing ------------------------------------------------------
+
+/** 5 wrong passwords in a row block a login name for 5 minutes. */
+const passwordThrottle = new Throttle(5, 5 * 60_000);
+// compared against when the user does not exist, so both cases take the same time
+let dummyHash: Promise<string> | undefined;
+
+/**
+ * The user for these credentials, or null. Blocks a login name after too many
+ * wrong passwords. Use inside forms.
+ */
+export async function checkLogin(username: string, password: string) {
+	const wait = Math.ceil(passwordThrottle.blockedMs(username) / 60_000);
+	if (wait > 0) invalid(`Too many wrong passwords. Try again in ${wait} min.`);
+
+	const [found] = await db.select().from(user).where(eq(user.username, username));
+	dummyHash ??= hashPassword(randomBytes(16).toString('hex'));
+	const ok = await verifyPassword(password, found?.passwordHash ?? (await dummyHash));
+	if (found && ok) {
+		passwordThrottle.succeed(username);
+		return found;
+	}
+	await passwordThrottle.fail(username);
+	return null;
+}
+
+// --- sessions ---------------------------------------------------------------
 
 /**
  * A login runs through stages; only `full` sessions are logged in. Every other
@@ -83,6 +116,7 @@ const currentSessionId = () => {
 };
 
 async function createSession(userId: string, stage: SessionStage) {
+	await db.delete(session).where(lt(session.expiresAt, new Date()));
 	const token = randomBytes(32).toString('base64url');
 	const expiresAt = new Date(Date.now() + STAGES[stage].ttl);
 	await db.insert(session).values({ id: hashToken(token), userId, expiresAt, stage });
@@ -94,10 +128,12 @@ async function createSession(userId: string, stage: SessionStage) {
  * session, or a pending one when a second factor is still needed.
  * Returns where to go next.
  */
-export async function startLogin(userId: string) {
+export async function startLogin(userId: string, next = '/') {
 	const stage: SessionStage = (await hasTotp(userId)) ? 'mfa' : 'full';
 	await createSession(userId, stage);
-	return STAGES[stage].route ?? '/';
+	const route = STAGES[stage].route;
+	if (!route) return next;
+	return next === '/' ? route : `${route}?to=${encodeURIComponent(next)}`;
 }
 
 /** Turns the pending session into a full one (with a new token). */
@@ -115,6 +151,7 @@ export async function upgradeSession() {
 
 /** Counts a wrong second-factor code. Ends the pending login once the limit is reached. */
 export async function recordMfaFailure() {
+	await penalty();
 	const id = currentSessionId();
 	if (!id) return false;
 	const [row] = await db
@@ -147,12 +184,11 @@ export async function validateSession(
 		await db.delete(session).where(eq(session.id, id));
 		return null;
 	}
-	// sliding expiration
+	// sliding expiration (the cookie too, or it still ends after the first ttl)
 	if (row.stage === 'full' && row.expiresAt.getTime() - Date.now() < STAGES.full.ttl / 2) {
-		await db
-			.update(session)
-			.set({ expiresAt: new Date(Date.now() + STAGES.full.ttl) })
-			.where(eq(session.id, id));
+		const expiresAt = new Date(Date.now() + STAGES.full.ttl);
+		await db.update(session).set({ expiresAt }).where(eq(session.id, id));
+		setCookie(token, 'full', expiresAt);
 	}
 	return { user: { id: row.id, username: row.username, role: row.role }, stage: row.stage };
 }
@@ -161,6 +197,13 @@ export async function destroySession() {
 	const id = currentSessionId();
 	if (id) await db.delete(session).where(eq(session.id, id));
 	getRequestEvent().cookies.delete(SESSION_COOKIE, { path: '/' });
+}
+
+/** Logs the user out on every device except this one (after a password change …). */
+export async function endOtherSessions(userId: string) {
+	await db
+		.delete(session)
+		.where(and(eq(session.userId, userId), ne(session.id, currentSessionId() ?? '')));
 }
 
 /** The user of a pending login in the given stage; otherwise back to the login page. */

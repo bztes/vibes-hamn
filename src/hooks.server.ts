@@ -51,8 +51,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 			const needsSetup = (await userCount()) === 0;
 			if (needsSetup && path !== '/setup') redirect(303, '/setup');
 			if (!needsSetup && path === '/setup') redirect(303, '/login');
-			if (!isPublic) redirect(303, '/login');
 			if (STAGE_PATHS.includes(path)) redirect(303, '/login');
+			if (!isPublic) {
+				// come back here after signing in
+				const back = path + event.url.search;
+				redirect(303, back === '/' ? '/login' : `/login?to=${encodeURIComponent(back)}`);
+			}
 		} else if (isPublic) {
 			redirect(303, '/');
 		} else if (path.startsWith('/settings') && event.locals.user.role !== 'admin') {

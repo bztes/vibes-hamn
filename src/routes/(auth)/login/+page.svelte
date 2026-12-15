@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { LogIn } from '@lucide/svelte';
+	import { page } from '$app/state';
 	import { login } from '#lib/remote/auth.remote.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
+
+	const to = $derived(page.url.searchParams.get('to') ?? '');
 </script>
 
 <svelte:head><title>Sign in · Hamn</title></svelte:head>
@@ -12,6 +15,7 @@
 <p class="mt-1 mb-6 text-sm text-zinc-500">Sign in to manage your containers.</p>
 
 <form {...login} class="grid gap-4">
+	{#if to}<input {...login.fields.to.as('hidden', to)} />{/if}
 	<Field label="Username" issues={login.fields.username.issues()}>
 		<Input {...login.fields.username.as('text')} autocomplete="username" required />
 	</Field>

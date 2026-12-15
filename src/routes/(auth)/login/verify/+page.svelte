@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { ShieldCheck } from '@lucide/svelte';
+	import { page } from '$app/state';
 	import { logout, verifyLogin } from '#lib/remote/auth.remote.js';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -7,6 +8,7 @@
 	import Input from '#lib/components/ui/Input.svelte';
 
 	let recovery = $state(false);
+	const to = $derived(page.url.searchParams.get('to') ?? '');
 </script>
 
 <svelte:head><title>Two-factor authentication · Hamn</title></svelte:head>
@@ -21,6 +23,7 @@
 </p>
 
 <form {...verifyLogin} class="grid gap-4">
+	<input {...verifyLogin.fields.to.as('hidden', to)} />
 	{#key recovery}
 		<Field label={recovery ? 'Recovery code' : 'Code'}>
 			<Input

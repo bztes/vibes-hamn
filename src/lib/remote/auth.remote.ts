@@ -5,16 +5,18 @@ import { form, getRequestEvent, query } from '$app/server';
 import { db } from '#lib/server/db/index.js';
 import { user } from '#lib/server/db/schema.js';
 import {
+	checkLogin,
 	checkUserPassword,
 	destroySession,
+	endOtherSessions,
 	hashPassword,
 	recordMfaFailure,
 	requireStage,
 	requireUser,
+	safeNext,
 	startLogin,
 	upgradeSession,
-	userCount,
-	verifyPassword
+	userCount
 } from '#lib/server/auth.js';
 import { verifySecondFactor } from '#lib/server/totp.js';
 
@@ -50,29 +52,31 @@ export const setup = form(
 );
 
 export const login = form(
-	v.object({ username: v.pipe(v.string(), v.trim(), v.toLowerCase()), _password: v.string() }),
+	v.object({
+		username: v.pipe(v.string(), v.trim(), v.toLowerCase()),
+		_password: v.string(),
+		to: v.optional(v.string())
+	}),
 	async (data) => {
-		const [found] = await db.select().from(user).where(eq(user.username, data.username));
-		const ok = found ? await verifyPassword(data._password, found.passwordHash) : false;
-		if (!found || !ok) {
-			await new Promise((r) => setTimeout(r, 500));
-			invalid('Wrong username or password');
-		}
-		redirect(303, await startLogin(found.id));
+		const found = await checkLogin(data.username, data._password);
+		if (!found) invalid('Wrong username or password');
+		redirect(303, await startLogin(found.id, safeNext(data.to)));
 	}
 );
 
 /** Second login step: TOTP code or recovery code. */
-export const verifyLogin = form(v.object({ _code: v.string() }), async (data) => {
-	const pending = requireStage('mfa');
-	if (!(await verifySecondFactor(pending.id, data._code))) {
-		await new Promise((r) => setTimeout(r, 500));
-		if (!(await recordMfaFailure())) redirect(303, '/login');
-		invalid('Wrong code');
+export const verifyLogin = form(
+	v.object({ _code: v.string(), to: v.optional(v.string()) }),
+	async (data) => {
+		const pending = requireStage('mfa');
+		if (!(await verifySecondFactor(pending.id, data._code))) {
+			if (!(await recordMfaFailure())) redirect(303, '/login');
+			invalid('Wrong code');
+		}
+		await upgradeSession();
+		redirect(303, safeNext(data.to));
 	}
-	await upgradeSession();
-	redirect(303, '/');
-});
+);
 
 export const logout = form(async () => {
 	await destroySession();
@@ -91,6 +95,7 @@ export const changePassword = form(
 			.update(user)
 			.set({ passwordHash: await hashPassword(data._new) })
 			.where(eq(user.id, me.id));
+		await endOtherSessions(me.id);
 		return { success: true };
 	}
 );
