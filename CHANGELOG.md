@@ -1,5 +1,23 @@
 # @bztes/vibes-dockit
 
+## 0.16.0
+
+### Minor Changes
+
+- [`d56de9b`](https://github.com/bztes/vibes-hamn/commit/d56de9bb8b045dd70a171417c73e4d5aacb047b9) Thanks [@bztes](https://github.com/bztes)! - Login: return to the opened page, lock after five wrong passwords, sign out other devices on password change, no more logout after 30 days.
+
+- [`b356bbe`](https://github.com/bztes/vibes-hamn/commit/b356bbe4e0b6391c67576c1906abfb9c01215be9) Thanks [@bztes](https://github.com/bztes)! - ORIGIN is now required, so sign-in links never point to a host taken from the request
+
+- [`b356bbe`](https://github.com/bztes/vibes-hamn/commit/b356bbe4e0b6391c67576c1906abfb9c01215be9) Thanks [@bztes](https://github.com/bztes)! - Sign in with passkeys or an emailed sign-in link; passwords and two-factor codes are gone
+
+### Patch Changes
+
+- [`34629e4`](https://github.com/bztes/vibes-hamn/commit/34629e415a107a75a90ea298670c19ea4a9fb172) Thanks [@bztes](https://github.com/bztes)! - Fix sign-out form rendered twice in desktop and mobile sidebar
+
+- [`e60473f`](https://github.com/bztes/vibes-hamn/commit/e60473fd1e26f9369742f2b9e36842f40b1ab10e) Thanks [@bztes](https://github.com/bztes)! - Scroll wide tables in cards instead of overflowing the page on mobile
+
+- [`e68663b`](https://github.com/bztes/vibes-hamn/commit/e68663b65f750c68c0ba3cdbee3bd9082704c88b) Thanks [@bztes](https://github.com/bztes)! - Keep the active tab underline visible when the tab bar scrolls
+
 ## 0.15.1
 
 ### Patch Changes
