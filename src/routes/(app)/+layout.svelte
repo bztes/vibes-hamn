@@ -91,7 +91,7 @@
 
 <svelte:window onbeforeunload={beforeunload} />
 
-{#snippet sidebar()}
+{#snippet sidebar(key: string)}
 	<div class="flex h-full flex-col">
 		<div class="flex h-14 items-center justify-between px-4">
 			<a href="/"><Logo /></a>
@@ -179,7 +179,7 @@
 				<p class="text-xs text-zinc-500 capitalize">{me?.role}</p>
 			</div>
 			<ThemeToggle />
-			<form {...logout}>
+			<form {...logout.for(key)}>
 				<Button type="submit" variant="ghost" size="icon-sm" title="Sign out" aria-label="Sign out">
 					<LogOut />
 				</Button>
@@ -192,7 +192,7 @@
 	<aside
 		class="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-zinc-200 bg-zinc-100/60 lg:block dark:border-zinc-800/80 dark:bg-zinc-900/40"
 	>
-		{@render sidebar()}
+		{@render sidebar('desktop')}
 	</aside>
 
 	{#if mobileOpen}
@@ -205,7 +205,7 @@
 			<aside
 				class="absolute inset-y-0 left-0 w-72 animate-slide-up border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950"
 			>
-				{@render sidebar()}
+				{@render sidebar('mobile')}
 			</aside>
 		</div>
 	{/if}
