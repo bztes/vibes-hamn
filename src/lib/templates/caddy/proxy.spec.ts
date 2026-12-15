@@ -4,7 +4,6 @@ import { mergeCompose } from '#lib/project-config.js';
 import {
 	applyProxy,
 	caddySites,
-	certNames,
 	duplicateDomain,
 	proxySection,
 	readProxy,
@@ -161,30 +160,6 @@ describe('redirects', () => {
 		expect(duplicateDomain([route, { service: 'db', port: 1, domains: ['www.example.com'] }])).toBe(
 			'www.example.com'
 		);
-	});
-});
-
-describe('certificate links', () => {
-	it('stores the flag with the route', () => {
-		const route = { service: 'app', port: 80, domains: ['a.dev'], certs: true };
-		expect(readRoutes({ domains: [route] })).toEqual([route]);
-		expect(proxySection(null, [route], ['app'])).toEqual({ domains: [route] });
-		expect(readRoutes({ domains: [{ ...route, certs: 'yes' }] })[0].certs).toBeUndefined();
-	});
-
-	it('links every domain with a certificate once', () => {
-		expect(
-			certNames([
-				{
-					service: 'app',
-					port: 80,
-					domains: ['a.dev', 'https://b.dev:8443', '*.c.dev', 'http://d.dev'],
-					certs: true
-				},
-				{ service: 'db', port: 5432, domains: ['e.dev'] },
-				{ service: 'web', port: 80, domains: ['a.dev'], certs: true }
-			])
-		).toEqual(['a.dev', 'b.dev', 'wildcard_.c.dev']);
 	});
 });
 

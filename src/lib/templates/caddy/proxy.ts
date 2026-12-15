@@ -18,19 +18,12 @@ import {
  *   "caddy": {
  *     "domains": [
  *       { "service": "app", "port": 8080, "domains": ["example.com", "app.example.com"],
- *         "redirects": ["www.example.com"],   // optional, see below
- *         "certs": true }                     // optional, see below
+ *         "redirects": ["www.example.com"] }  // optional, see below
  *     ]
  *   }
  *
  * `redirects` are domains that permanently redirect to the first domain of the
  * route, keeping path and query (e.g. `www.example.com` → `example.com`).
- *
- * `certs` links the certificate folder of each domain in Caddy's data volume
- * into the project folder, `certs/<domain>` (`<domain>.crt`, full chain, and
- * `.key`), e.g. to bind mount it into a service that terminates TLS itself.
- * Renewals by Caddy show up right away. The files are owned by root (mode 600)
- * as Caddy writes them.
  */
 export interface ProxyRoute {
 	service: string;
@@ -38,8 +31,6 @@ export interface ProxyRoute {
 	domains: string[];
 	/** domains that redirect to the first domain */
 	redirects?: string[];
-	/** link the certificates of the domains into the project folder */
-	certs?: boolean;
 }
 
 export interface ServiceProxy {
@@ -149,8 +140,7 @@ function validRoute(value: unknown): ProxyRoute | null {
 		service: r.service,
 		port,
 		domains,
-		...(redirects.length ? { redirects } : {}),
-		...(r.certs === true ? { certs: true } : {})
+		...(redirects.length ? { redirects } : {})
 	};
 }
 
@@ -286,8 +276,7 @@ export function proxySection(section: Json | null, routes: ProxyRoute[], order: 
 				service: r.service,
 				port: r.port,
 				domains: r.domains,
-				...(r.redirects?.length ? { redirects: r.redirects } : {}),
-				...(r.certs ? { certs: true } : {})
+				...(r.redirects?.length ? { redirects: r.redirects } : {})
 			}));
 	}
 	return Object.keys(rest).length ? rest : null;
@@ -355,23 +344,6 @@ export function applyProxy(
 		dropExternalNetwork(doc, key);
 	}
 	return overrideString(doc);
-}
-
-/**
- * Name of a domain in Caddy's certificate storage (folder and file names).
- * Null for addresses Caddy gets no certificate for.
- */
-function certName(domain: string) {
-	if (/^http:\/\//.test(domain)) return null;
-	const host = domain.replace(/^https:\/\//, '').replace(/:\d+$/, '');
-	return host.replace(/^\*\./, 'wildcard_.');
-}
-
-/** Certificate names to link into the project folder for the routes with `certs`. */
-export function certNames(routes: ProxyRoute[]) {
-	return [
-		...new Set(routes.flatMap((r) => (r.certs ? r.domains.flatMap((d) => certName(d) ?? []) : [])))
-	];
 }
 
 /** Same domain used twice → returns it. */

@@ -5,7 +5,6 @@
 	import ErrorOutput from '#lib/components/ui/ErrorOutput.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
-	import Switch from '#lib/components/ui/Switch.svelte';
 	import StaleDraft from '#lib/components/app/StaleDraft.svelte';
 	import { draftKey, useDraft, type Draft as Unsaved } from '#lib/components/app/drafts.svelte.js';
 	import { openJob } from '#lib/components/app/jobs.svelte.js';
@@ -32,8 +31,6 @@
 		redirects: string;
 		/** the redirects input is shown */
 		showRedirects: boolean;
-		/** link the certificates into the project folder */
-		certs: boolean;
 	}
 
 	let nextId = 0;
@@ -45,8 +42,7 @@
 				port: r.port,
 				domains: r.domains.join(', '),
 				redirects: (r.redirects ?? []).join(', '),
-				showRedirects: !!r.redirects?.length,
-				certs: r.certs ?? false
+				showRedirects: !!r.redirects?.length
 			}))
 		);
 
@@ -72,8 +68,7 @@
 		service: d.service,
 		port: d.port,
 		domains: splitDomains(d.domains),
-		redirects: splitDomains(d.redirects ?? ''),
-		certs: d.certs || undefined
+		redirects: splitDomains(d.redirects ?? '')
 	});
 	const normalized = $derived(drafts.map(normalize));
 	const base = JSON.stringify(initial.map(normalize));
@@ -121,8 +116,7 @@
 			port: service?.ports[0] ?? 80,
 			domains: '',
 			redirects: '',
-			showRedirects: false,
-			certs: false
+			showRedirects: false
 		});
 	}
 
@@ -175,9 +169,9 @@
 		</p>
 	{:else}
 		<div
-			class="hidden gap-3 text-xs font-medium text-zinc-500 sm:grid sm:grid-cols-[10rem_1fr_6rem_4rem_2rem]"
+			class="hidden gap-3 text-xs font-medium text-zinc-500 sm:grid sm:grid-cols-[10rem_1fr_6rem_2rem]"
 		>
-			<span>Service</span><span>Domains</span><span>Port</span><span>Certs</span><span></span>
+			<span>Service</span><span>Domains</span><span>Port</span><span></span>
 		</div>
 		{#each drafts as draft (draft.id)}
 			{@const domains = splitDomains(draft.domains)}
@@ -185,7 +179,7 @@
 			{@const redirects = splitDomains(draft.redirects ?? '')}
 			{@const badRedirects = redirects.filter((d) => !DOMAIN_RE.test(d))}
 			{@const suggestions = serviceOf(draft.service)?.ports ?? []}
-			<div class="grid items-start gap-3 sm:grid-cols-[10rem_1fr_6rem_4rem_2rem]">
+			<div class="grid items-start gap-3 sm:grid-cols-[10rem_1fr_6rem_2rem]">
 				<Select
 					value={draft.service}
 					onchange={(e) => changeService(draft, e.currentTarget.value)}
@@ -262,15 +256,6 @@
 						{#each suggestions as p (p)}<option value={p}></option>{/each}
 					</datalist>
 				</div>
-				<div
-					class="sm:mt-2"
-					title="Links the certificate (.crt, full chain) and key (.key) of every domain to certs/<domain> in the project folder"
-				>
-					<Switch
-						bind:checked={draft.certs}
-						aria-label="Link certificates into the project folder"
-					/>
-				</div>
 				<Button
 					size="icon"
 					variant="danger-ghost"
@@ -312,17 +297,6 @@
 				{disconnected.length === 1 ? 'is' : 'are'} not connected to the
 				<code class="font-mono">{network}</code> network yet. Deploy once to connect — later domain changes
 				don't need a deploy.</span
-			>
-		</p>
-	{/if}
-
-	{#if drafts.some((d) => d.certs)}
-		<p class="flex items-start gap-2 text-xs text-zinc-500">
-			<Info class="mt-px size-3.5 shrink-0" />
-			<span
-				>The certificates are linked to <code class="font-mono">certs/&lt;domain&gt;</code> in the project
-				folder, e.g. to mount them into a service. The files are owned by root (mode 600) as Caddy writes
-				them.</span
 			>
 		</p>
 	{/if}
