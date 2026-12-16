@@ -58,6 +58,8 @@ export function smtpTransport(c: SmtpSettings) {
 		host: c.host,
 		port: c.port,
 		secure: c.secure,
+		// with a login, STARTTLS is a must: the password never goes out in clear text
+		requireTLS: !c.secure && !!c.username,
 		auth: c.username ? { user: c.username, pass: c.password ?? '' } : undefined,
 		connectionTimeout: 15_000
 	});

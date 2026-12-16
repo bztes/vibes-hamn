@@ -51,11 +51,14 @@
 	const smtpSaved = $derived(await getSmtp());
 
 	// editable copy, reset whenever the saved value changes
-	let smtp = $derived(
-		smtpSaved
-			? { ...smtpSaved, username: smtpSaved.username ?? '' }
-			: { host: '', port: 587, secure: false, username: '', password: '', from: '' }
-	);
+	const smtp = $derived.by(() => {
+		const form = $state(
+			smtpSaved
+				? { ...smtpSaved, username: smtpSaved.username ?? '' }
+				: { host: '', port: 465, secure: true, username: '', password: '', from: '' }
+		);
+		return form;
+	});
 	let smtpBusy = $state<'save' | 'verify' | 'remove' | null>(null);
 
 	async function smtpAction(kind: 'save' | 'verify' | 'remove') {
@@ -247,7 +250,17 @@
 			<Field label="SMTP host"
 				><Input bind:value={smtp.host} placeholder="smtp.example.com" /></Field
 			>
-			<Field label="Port"><Input bind:value={smtp.port} type="number" /></Field>
+			<Field label="Port"
+				><Input
+					bind:value={smtp.port}
+					oninput={() => {
+						// the usual pairing: 465 = TLS, 587 = STARTTLS
+						if (smtp.port === 465) smtp.secure = true;
+						else if (smtp.port === 587) smtp.secure = false;
+					}}
+					type="number"
+				/></Field
+			>
 			<div class="grid gap-4 sm:col-span-2 sm:grid-cols-2">
 				<Field label="Username" hint="Optional"
 					><Input bind:value={smtp.username} autocomplete="off" /></Field
@@ -259,9 +272,25 @@
 			<Field label="From"
 				><Input bind:value={smtp.from} placeholder="Hamn <hamn@example.com>" /></Field
 			>
-			<div class="flex items-end pb-2">
-				<Switch bind:checked={smtp.secure} label="TLS" />
-			</div>
+			<Field
+				label="Encryption"
+				hint={smtp.secure
+					? 'Encrypted from the first byte.'
+					: 'Starts in plain text and switches to TLS before signing in (required with a username).'}
+			>
+				<Select
+					bind:value={
+						() => (smtp.secure ? 'tls' : 'starttls'),
+						(v) => {
+							smtp.secure = v === 'tls';
+							smtp.port = smtp.secure ? 465 : 587;
+						}
+					}
+				>
+					<option value="tls">TLS (port 465)</option>
+					<option value="starttls">STARTTLS (port 587)</option>
+				</Select>
+			</Field>
 		</div>
 		<div
 			class="mt-5 flex flex-wrap justify-end gap-2 border-t border-zinc-100 pt-4 dark:border-zinc-800/60"
