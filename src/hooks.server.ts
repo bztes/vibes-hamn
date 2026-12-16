@@ -1,8 +1,8 @@
 import { redirect } from '@sveltejs/kit';
-import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
+import { sequence, type Handle, type ServerInit } from '@sveltejs/kit/hooks';
 import { building } from '$app/env';
 import { ensureDb } from '#lib/server/db/index.js';
-import { SESSION_COOKIE, userCount, validateSession } from '#lib/server/auth.js';
+import { auth, userCount } from '#lib/server/auth.js';
 import { detectSelf } from '#lib/server/self.js';
 import { startMonitor } from '#lib/server/monitor.js';
 import { startScheduler } from '#lib/server/scheduler.js';
@@ -17,43 +17,27 @@ export const init: ServerInit = async () => {
 	startScheduler();
 	syncTemplates();
 	void startBackups();
+	// expired sessions and sign-in links
+	setInterval(() => void auth.cleanup().catch(console.error), 60 * 60_000).unref();
 };
 
-/** Pages for signed-out visitors only; signed-in users are sent home. */
-const GUEST_ONLY = ['/login', '/setup'];
-/** Pages anyone may open. */
-const PUBLIC = ['/login/link'];
-const matches = (list: string[], path: string) =>
-	list.some((p) => path === p || path.startsWith(`${p}/`));
+const authHandle = auth.handle({
+	setup: { path: '/setup', needed: async () => (await userCount()) === 0 }
+});
 
-export const handle: Handle = async ({ event, resolve }) => {
+/** Settings are for admins (their remote functions check it too). */
+const adminPages: Handle = ({ event, resolve }) => {
+	const path = event.url.pathname;
+	if ((path === '/settings' || path.startsWith('/settings/')) && event.locals.user?.role === 'user')
+		redirect(303, '/');
+	return resolve(event);
+};
+
+const app = sequence(authHandle, adminPages);
+
+export const handle: Handle = async (input) => {
 	await ensureDb();
 	// unauthenticated liveness probe (Docker HEALTHCHECK, k8s, uptime monitors, ...)
-	if (event.url.pathname === '/health') return resolve(event);
-
-	const token = event.cookies.get(SESSION_COOKIE);
-	event.locals.user = token ? await validateSession(token) : null;
-
-	// page guards (remote functions check auth themselves)
-	if (!event.isRemoteRequest && !event.url.pathname.startsWith('/_app')) {
-		const path = event.url.pathname;
-		const isPublic = matches(PUBLIC, path);
-		const isGuestOnly = !isPublic && matches(GUEST_ONLY, path);
-		if (!event.locals.user) {
-			const needsSetup = (await userCount()) === 0;
-			if (needsSetup && path !== '/setup') redirect(303, '/setup');
-			if (!needsSetup && path === '/setup') redirect(303, '/login');
-			if (!isGuestOnly && !isPublic) {
-				// come back here after signing in
-				const back = path + event.url.search;
-				redirect(303, back === '/' ? '/login' : `/login?to=${encodeURIComponent(back)}`);
-			}
-		} else if (isGuestOnly) {
-			redirect(303, '/');
-		} else if (path.startsWith('/settings') && event.locals.user.role !== 'admin') {
-			redirect(303, '/');
-		}
-	}
-
-	return resolve(event);
+	if (input.event.url.pathname === '/health') return input.resolve(input.event);
+	return app(input);
 };

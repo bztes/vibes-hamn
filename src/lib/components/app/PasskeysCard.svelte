@@ -1,15 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { browserSupportsWebAuthn, sendSignal, startRegistration } from '@simplewebauthn/browser';
+	import { PasskeyManager } from '@bztes/vibes-pwdless/client';
 	import { CircleCheck, Fingerprint, Pencil, Plus, Trash } from '@lucide/svelte';
 	import {
 		deletePasskey,
 		finishPasskeyRegistration,
 		getPasskeys,
-		renameUserPasskey,
+		renamePasskey,
 		startPasskeyRegistration
-	} from '#lib/remote/passkey.remote.js';
-	import { guessDeviceName, passkeyError } from '#lib/passkey.js';
+	} from '#lib/remote/auth.remote.js';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -21,9 +20,18 @@
 
 	const passkeys = $derived(await getPasskeys());
 
-	let supported = $state(true);
+	/** adding or removing needs a recent sign-in: `confirm` is `ask` while confirming it's you */
+	const manager = new PasskeyManager({
+		startPasskeyRegistration,
+		finishPasskeyRegistration,
+		renamePasskey,
+		deletePasskey
+	});
+
+	/** `supported` is false until mounted: no "not supported" flash */
+	let mounted = $state(false);
 	onMount(() => {
-		supported = browserSupportsWebAuthn();
+		mounted = true;
 	});
 
 	type Passkey = (typeof passkeys)[number];
@@ -36,63 +44,26 @@
 		| null
 	>(null);
 	let name = $state('');
-	let busy = $state(false);
-	let dialogError = $state('');
-	/** adding or removing needs a recent sign-in: `ask` while confirming it's you, `done` right after */
-	let confirm = $state<'ask' | 'done' | null>(null);
 
 	const titles = { add: 'Add a passkey', rename: 'Rename passkey', remove: 'Remove passkey' };
 
 	function open(next: NonNullable<typeof dialog>) {
 		dialog = next;
-		dialogError = '';
-		confirm = null;
+		manager.reset();
 		name =
-			next.kind === 'add' ? guessDeviceName() : next.kind === 'rename' ? next.passkey.name : '';
+			next.kind === 'add' ? manager.defaultName() : next.kind === 'rename' ? next.passkey.name : '';
 	}
 
-	async function run(action: () => Promise<void>) {
-		busy = true;
-		dialogError = '';
-		try {
-			await action();
-			dialog = null;
-		} catch (e) {
-			const message = passkeyError(e);
-			if (message === 'confirm-required') confirm = 'ask';
-			else if (message) dialogError = message;
-		} finally {
-			busy = false;
-		}
-	}
-
-	const add = () =>
-		run(async () => {
-			const optionsJSON = await startPasskeyRegistration();
-			const response = await startRegistration({ optionsJSON });
-			await finishPasskeyRegistration({ name, response });
-		});
-
-	const rename = (passkey: Passkey) => run(() => renameUserPasskey({ id: passkey.id, name }));
-
-	const remove = (passkey: Passkey) =>
-		run(async () => {
-			const info = await deletePasskey(passkey.id);
-			// let the password manager drop it too (where browsers support it)
-			await sendSignal({
-				signalName: 'allAcceptedCredentials',
-				rpID: info.rpID,
-				userID: info.userID,
-				allAcceptedCredentialIDs: info.allAcceptedCredentialIds
-			}).catch(() => {});
-		});
-
-	function submit(e: SubmitEvent) {
+	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (!dialog) return;
-		if (dialog.kind === 'add') void add();
-		else if (dialog.kind === 'rename') void rename(dialog.passkey);
-		else void remove(dialog.passkey);
+		const ok =
+			dialog.kind === 'add'
+				? await manager.add(name)
+				: dialog.kind === 'rename'
+					? await manager.rename(dialog.passkey.id, name)
+					: await manager.remove(dialog.passkey.id);
+		if (ok) dialog = null;
 	}
 
 	const date = (d: Date) => d.toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -104,11 +75,11 @@
 	flush
 >
 	{#snippet actions()}
-		{#if supported}
+		{#if manager.supported}
 			<Button size="sm" onclick={() => open({ kind: 'add' })}><Plus /> Add passkey</Button>
 		{/if}
 	{/snippet}
-	{#if !supported}
+	{#if mounted && !manager.supported}
 		<div class="border-b border-zinc-200 px-5 py-3 dark:border-zinc-800/80">
 			<Alert size="sm">This browser does not support passkeys.</Alert>
 		</div>
@@ -152,8 +123,8 @@
 
 <Dialog
 	bind:open={() => !!dialog, (o) => !o && (dialog = null)}
-	title={confirm === 'ask' ? "Confirm it's you" : dialog ? titles[dialog.kind] : ''}
-	description={confirm === 'ask'
+	title={manager.confirm === 'ask' ? "Confirm it's you" : dialog ? titles[dialog.kind] : ''}
+	description={manager.confirm === 'ask'
 		? undefined
 		: dialog?.kind === 'add'
 			? 'Your browser or password manager asks where to save it.'
@@ -162,11 +133,11 @@
 				: undefined}
 	size="sm"
 >
-	{#if confirm === 'ask'}
-		<ConfirmIdentity onconfirmed={() => (confirm = 'done')} />
+	{#if manager.confirm === 'ask'}
+		<ConfirmIdentity onconfirmed={manager.confirmed} />
 	{:else if dialog}
 		<form id="passkey-form" class="grid gap-4" onsubmit={submit}>
-			{#if confirm === 'done'}
+			{#if manager.confirm === 'done'}
 				<p class="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
 					<CircleCheck class="size-4" /> Confirmed. Now {dialog.kind === 'remove'
 						? 'remove'
@@ -182,17 +153,17 @@
 					<Input bind:value={name} maxlength={60} required />
 				</Field>
 			{/if}
-			{#if dialogError}<Alert tone="danger" size="sm">{dialogError}</Alert>{/if}
+			{#if manager.error}<Alert tone="danger" size="sm">{manager.error}</Alert>{/if}
 		</form>
 	{/if}
 	{#snippet footer()}
 		<Button variant="ghost" onclick={() => (dialog = null)}>Cancel</Button>
-		{#if confirm !== 'ask'}
+		{#if manager.confirm !== 'ask'}
 			<Button
 				type="submit"
 				form="passkey-form"
 				variant={dialog?.kind === 'remove' ? 'danger' : 'primary'}
-				loading={busy}
+				loading={manager.pending}
 			>
 				{dialog?.kind === 'add' ? 'Add passkey' : dialog?.kind === 'rename' ? 'Save' : 'Remove'}
 			</Button>

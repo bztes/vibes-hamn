@@ -1,13 +1,13 @@
 <script lang="ts">
-	import { startAuthentication } from '@simplewebauthn/browser';
+	import { ConfirmIdentity } from '@bztes/vibes-pwdless/client';
 	import { Fingerprint, Mail, ShieldCheck } from '@lucide/svelte';
-	import { confirmWithCode, sendConfirmCode } from '#lib/remote/auth.remote.js';
 	import {
+		confirmWithCode,
 		finishPasskeyConfirm,
 		getPasskeys,
+		sendConfirmCode,
 		startPasskeyConfirm
-	} from '#lib/remote/passkey.remote.js';
-	import { passkeyError } from '#lib/passkey.js';
+	} from '#lib/remote/auth.remote.js';
 	import Alert from '#lib/components/ui/Alert.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Field from '#lib/components/ui/Field.svelte';
@@ -27,44 +27,10 @@
 	/** offer "Use a passkey" (the user has one) */
 	const passkey = $derived((await getPasskeys()).length > 0);
 
-	let busy = $state<'passkey' | 'send' | 'code' | null>(null);
-	let message = $state('');
-	let sentVia = $state<'email' | 'log' | null>(null);
-	let code = $state('');
-
-	async function run(kind: NonNullable<typeof busy>, action: () => Promise<void>) {
-		busy = kind;
-		message = '';
-		try {
-			await action();
-		} catch (e) {
-			message = passkeyError(e) ?? '';
-		} finally {
-			busy = null;
-		}
-	}
-
-	const withPasskey = () =>
-		run('passkey', async () => {
-			const optionsJSON = await startPasskeyConfirm();
-			const response = await startAuthentication({ optionsJSON });
-			await finishPasskeyConfirm(response);
-			onconfirmed();
-		});
-
-	const sendCode = () =>
-		run('send', async () => {
-			sentVia = (await sendConfirmCode()).via;
-			code = '';
-		});
-
-	const checkCode = (e: SubmitEvent) => {
-		e.preventDefault();
-		void run('code', async () => {
-			await confirmWithCode(code);
-			onconfirmed();
-		});
-	};
+	const confirm = new ConfirmIdentity(
+		{ startPasskeyConfirm, finishPasskeyConfirm, sendConfirmCode, confirmWithCode },
+		{ onconfirmed: () => onconfirmed() }
+	);
 </script>
 
 <div class="grid gap-4">
@@ -72,16 +38,16 @@
 		For your safety, confirm it's you first. You won't be asked again for 10 minutes.
 	</p>
 
-	{#if sentVia}
-		<form class="grid gap-3" onsubmit={checkCode}>
+	{#if confirm.sentOn}
+		<form class="grid gap-3" onsubmit={confirm.submitCode}>
 			<Field
 				label="Code"
-				hint={sentVia === 'email'
+				hint={confirm.sentOn === 'email'
 					? 'We emailed you a 6-digit code.'
 					: "No email could be sent, so the code is in Hamn's server log."}
 			>
 				<Input
-					bind:value={code}
+					bind:value={confirm.code}
 					autocomplete="one-time-code"
 					inputmode="numeric"
 					placeholder="123456"
@@ -92,10 +58,15 @@
 				/>
 			</Field>
 			<div class="flex flex-wrap justify-between gap-2">
-				<Button variant="ghost" size="sm" loading={busy === 'send'} onclick={sendCode}>
+				<Button
+					variant="ghost"
+					size="sm"
+					loading={confirm.pending === 'send'}
+					onclick={confirm.sendCode}
+				>
 					Send a new code
 				</Button>
-				<Button type="submit" variant="primary" size="sm" loading={busy === 'code'}>
+				<Button type="submit" variant="primary" size="sm" loading={confirm.pending === 'code'}>
 					<ShieldCheck /> Confirm
 				</Button>
 			</div>
@@ -103,15 +74,19 @@
 	{:else}
 		<div class="grid gap-2">
 			{#if passkey}
-				<Button variant="primary" loading={busy === 'passkey'} onclick={withPasskey}>
+				<Button
+					variant="primary"
+					loading={confirm.pending === 'passkey'}
+					onclick={confirm.withPasskey}
+				>
 					<Fingerprint /> Use a passkey
 				</Button>
 			{/if}
-			<Button loading={busy === 'send'} onclick={sendCode}>
+			<Button loading={confirm.pending === 'send'} onclick={confirm.sendCode}>
 				<Mail /> Email me a code
 			</Button>
 		</div>
 	{/if}
 
-	{#if message}<Alert tone="danger" size="sm">{message}</Alert>{/if}
+	{#if confirm.error}<Alert tone="danger" size="sm">{confirm.error}</Alert>{/if}
 </div>

@@ -4,10 +4,9 @@ import { asc, count, eq } from 'drizzle-orm';
 import { command, form, query } from '$app/server';
 import { db } from '#lib/server/db/index.js';
 import { user } from '#lib/server/db/schema.js';
-import { emailFree, requireAdmin } from '#lib/server/auth.js';
-import { passkeyCounts, removeAllPasskeys } from '#lib/server/passkey.js';
+import { auth, emailFree, requireAdmin } from '#lib/server/auth.js';
 import { email, username } from '#lib/schemas.js';
-import { setUserEmail, signOutEverywhere } from '#lib/server/login-link.js';
+import { setUserEmail } from '#lib/server/login-link.js';
 
 export const listUsers = query(async () => {
 	requireAdmin();
@@ -22,7 +21,7 @@ export const listUsers = query(async () => {
 			})
 			.from(user)
 			.orderBy(asc(user.createdAt)),
-		passkeyCounts()
+		auth.passkeys.counts()
 	]);
 	return users.map((u) => ({ ...u, passkeys: passkeys.get(u.id) ?? 0 }));
 });
@@ -87,6 +86,6 @@ export const setEmail = command(v.object({ id: v.string(), email }), async ({ id
 /** For users who lost their devices: removes all their passkeys and signs them out. */
 export const resetPasskeys = command(v.string(), async (id) => {
 	requireAdmin();
-	await Promise.all([removeAllPasskeys(id), signOutEverywhere(id)]);
+	await Promise.all([auth.passkeys.removeAll(id), auth.signOutEverywhere(id)]);
 	void listUsers().refresh();
 });
