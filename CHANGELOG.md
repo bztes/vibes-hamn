@@ -1,5 +1,19 @@
 # @bztes/vibes-dockit
 
+## 0.17.0
+
+### Minor Changes
+
+- [`cefa514`](https://github.com/bztes/vibes-hamn/commit/cefa514d18172a7362ca5bc30b3b52f3dd5b858d) Thanks [@bztes](https://github.com/bztes)! - Remove the option to link Caddy's certificates into the project folder
+
+### Patch Changes
+
+- [`eb18ab3`](https://github.com/bztes/vibes-hamn/commit/eb18ab34424ca06bd463a0d2e1413dbd0799ec96) Thanks [@bztes](https://github.com/bztes)! - Ask to confirm it's you before removing a passkey, as when adding one
+
+- [`63c8b3d`](https://github.com/bztes/vibes-hamn/commit/63c8b3d4052778f1ad591bdee136f01cbe3bae1e) Thanks [@bztes](https://github.com/bztes)! - Choose TLS or STARTTLS for the mail server; STARTTLS is required with a login
+
+- [`19e8e5a`](https://github.com/bztes/vibes-hamn/commit/19e8e5ad2806651b5bd53aba1ea8587bca4630d6) Thanks [@bztes](https://github.com/bztes)! - Sign-in, passkeys and "confirm it's you" now come from @bztes/vibes-pwdless
+
 ## 0.16.1
 
 ### Patch Changes
